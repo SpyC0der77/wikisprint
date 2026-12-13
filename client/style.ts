@@ -156,6 +156,8 @@ html[data-scheme="light"] { color-scheme: light; }
 .setting-copy p { max-width:56ch; margin:4px 0 0; color:var(--sub); font-size:13px; line-height:1.55; }
 .setting-control { min-width:0; }
 .setting-row-full { grid-template-columns:1fr; gap:12px; }
+.setting-row-theme { padding-top:0; }
+.setting-row-theme > .setting-copy { display:none; }
 .choice-list { display:flex; flex-wrap:wrap; gap:8px; }
 .choice { min-width:62px; min-height:38px; flex:1; padding:6px 11px; border:0; border-radius:6px; background:var(--alt); color:var(--sub); transition:background-color .12s,color .12s; }
 .choice:hover { color:var(--text); }
