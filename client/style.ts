@@ -58,7 +58,7 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
 .content-page > h1 { margin: 0 0 28px; font-size: 27px; font-weight: 500; }
 .content-page > p { max-width: 680px; color: var(--sub); }
 .settings-group { margin: 0 0 32px; }
-.settings-group > h2, .history-list > h2 { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, var(--text) 16%, transparent); font-size: 17px; font-weight: 500; }
+.history-list > h2 { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, var(--text) 16%, transparent); font-size: 17px; font-weight: 500; }
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 330px); align-items: center; gap: 24px; padding: 14px 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
 .setting-row h3 { margin: 0; font-size: 15px; font-weight: 500; }
 .setting-row p { margin: 3px 0 0; color: var(--sub); font-size: 13px; }
