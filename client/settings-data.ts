@@ -51,6 +51,18 @@ const toggle = (key: keyof Settings, title: string, desc: string, when?: Setting
 const range = (key: keyof Settings, title: string, min: number, max: number, step: number, unit = "") : SettingDef => ({ key, title, desc: "", kind: "range", min, max, step, unit });
 
 export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
+  { name: "appearance", settings: [
+    { key: "theme", title: "theme", desc: "", kind: "theme", when: (s) => !s.followSystem },
+    { key: "customTheme", title: "custom theme", desc: "Choose your own colors.", kind: "colors", when: (s) => !s.followSystem && s.theme === "custom" },
+    toggle("followSystem", "follow system theme", "Switch between light and dark themes when your device does."),
+    choice("lightTheme", "light theme", "", Object.keys(THEMES).filter((name) => ["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.followSystem),
+    choice("darkTheme", "dark theme", "", Object.keys(THEMES).filter((name) => !["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.followSystem),
+    choice("randomTheme", "random theme", "Choose a different theme for each run.", [["off", "off"], ["any", "any"], ["light", "light"], ["dark", "dark"]]),
+    { key: "font", title: "font", desc: "", kind: "font" }, range("fontSize", "interface size", 12, 22, 1, "px"),
+    toggle("motion", "animations", "Respect this setting along with the system reduced motion preference."),
+    choice("keyHints", "key hints", "Show keyboard shortcuts at the bottom of the page.", [[true, "show"], [false, "hide"]]),
+    choice("descriptions", "article descriptions", "Show one-line descriptions below articles on the main page.", [[true, "show"], [false, "hide"]]),
+  ] },
   { name: "game", settings: [
     choice("defaultMode", "default mode", "The mode the play page opens in. Zen deals you a pair and moves on when you finish; switch to zen on the play page for a session.", [["sprint", "sprint"], ["zen", "zen"]]),
     choice("newPairKey", "new pair key", "A key for a fresh pair anywhere. During a run it quits; add shift to replay the same pair.", [["off", "off"], ["esc", "esc"], ["tab", "tab"]]),
@@ -93,18 +105,6 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
     choice("infobox", "infoboxes", "The fact box at the top of most articles.", [[true, "show"], [false, "hide"]]),
     choice("navboxes", "navigation boxes", "The large link tables at the bottom of articles.", [[true, "show"], [false, "hide"]]),
     choice("references", "references", "Footnote markers and the reference list.", [[true, "show"], [false, "hide"]]),
-  ] },
-  { name: "appearance", settings: [
-    toggle("followSystem", "follow system theme", "Switch between light and dark themes when your device does."),
-    choice("lightTheme", "light theme", "", Object.keys(THEMES).filter((name) => ["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.followSystem),
-    choice("darkTheme", "dark theme", "", Object.keys(THEMES).filter((name) => !["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.followSystem),
-    choice("randomTheme", "random theme", "Choose a different theme for each run.", [["off", "off"], ["any", "any"], ["light", "light"], ["dark", "dark"]]),
-    { key: "theme", title: "theme", desc: "", kind: "theme", when: (s) => !s.followSystem },
-    { key: "customTheme", title: "custom theme", desc: "Choose your own colors.", kind: "colors", when: (s) => !s.followSystem && s.theme === "custom" },
-    { key: "font", title: "font", desc: "", kind: "font" }, range("fontSize", "interface size", 12, 22, 1, "px"),
-    toggle("motion", "animations", "Respect this setting along with the system reduced motion preference."),
-    choice("keyHints", "key hints", "Show keyboard shortcuts at the bottom of the page.", [[true, "show"], [false, "hide"]]),
-    choice("descriptions", "article descriptions", "Show one-line descriptions below articles on the main page.", [[true, "show"], [false, "hide"]]),
   ] },
   { name: "sound", settings: [
     choice("clickSound", "click sound", "Play when you follow a link.", [["off", "off"], ["click", "click"], ["tick", "tick"], ["pop", "pop"], ["typewriter", "typewriter"]]),
