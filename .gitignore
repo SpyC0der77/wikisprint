@@ -13,9 +13,9 @@
 # testing
 /coverage
 
-# next.js
+# Lakebed build output
+/.lakebed/
 /.next/
-/out/
 
 # production
 /build
@@ -33,12 +33,8 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
-# vercel
-.vercel
-
 # typescript
 *.tsbuildinfo
-next-env.d.ts
 
 .projects/cache
 .projects/vault
