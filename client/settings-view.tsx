@@ -1,0 +1,86 @@
+import { useMemo, useRef, useState } from "preact/hooks";
+import { THEMES } from "../shared/themes";
+import { ARTICLE_FONTS, DEFAULTS, SETTING_GROUPS, UI_FONTS, type SettingDef, type Settings, cleanSettings } from "./settings-data";
+
+type Props = { settings: Settings; onChange: (key: keyof Settings, value: unknown) => void; onReplaceSettings: (settings: Settings) => void; onClearRuns: () => void };
+const DARK_THEMES = new Set(["lamplight", "visited link", "serika dark", "nord", "dracula", "gruvbox dark", "catppuccin mocha", "rose pine", "tokyo night", "one dark", "everforest", "solarized dark", "kanagawa", "terminal", "blackout", "botanical", "ultraviolet", "lagoon", "ember", "blueprint"]);
+const COLOR_FIELDS: [keyof typeof THEMES.lamplight, string][] = [["bg", "background"], ["alt", "panels"], ["sub", "quiet text"], ["text", "text"], ["main", "accent"], ["error", "errors"]];
+
+export function SettingsView({ settings, onChange, onReplaceSettings, onClearRuns }: Props) {
+  const [filter, setFilter] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const groups = useMemo(() => SETTING_GROUPS.map((group) => ({
+    ...group,
+    settings: group.settings.filter((def) => (!def.when || def.when(settings)) && words.every((word) => `${group.name} ${def.title} ${def.desc} ${(def.options ?? []).map(([, label]) => label).join(" ")}`.toLowerCase().includes(word))),
+  })).filter((group) => group.settings.length), [settings, filter]);
+  const matchesData = words.length === 0 || words.every((word) => "your data import export reset settings delete runs history".includes(word));
+
+  async function importFile(chosen?: File) {
+    if (!chosen) return;
+    try {
+      const parsed: unknown = JSON.parse(await chosen.text());
+      if (!parsed || typeof parsed !== "object" || !Object.keys(DEFAULTS).some((key) => key in parsed)) throw new Error();
+      const imported = cleanSettings(parsed);
+      onReplaceSettings(imported);
+    } catch { window.alert("That file isn't a wikisprint settings export."); }
+  }
+  function exportFile() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(settings, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a"); link.href = url; link.download = "wikisprint-settings.json"; link.click(); URL.revokeObjectURL(url);
+  }
+
+  return <main class="settings-page">
+    <h1>settings</h1>
+    <label class="settings-search"><span aria-hidden="true">⌕</span><input type="search" value={filter} placeholder="search settings" aria-label="Search settings" onInput={(e) => setFilter((e.currentTarget as HTMLInputElement).value)}/></label>
+    <nav class="settings-nav" aria-label="Setting groups">{SETTING_GROUPS.map((group) => <a href={`#setting-${slug(group.name)}`} onClick={() => setFilter("")}>{group.name}</a>)}<a href="#setting-your-data" onClick={() => setFilter("")}>your data</a></nav>
+    {groups.map((group) => <section class="settings-group" id={`setting-${slug(group.name)}`}>
+      <h2>{group.name}</h2>
+      {group.settings.map((def) => <SettingRow key={def.key} def={def} settings={settings} onChange={onChange}/>) }
+    </section>)}
+    {(matchesData || groups.length === 0) && <section class="settings-group" id="setting-your-data"><h2>your data</h2>
+      <div class="setting-row"><div><h3>import and export</h3><p>Move your settings to another browser, or share them.</p></div><div class="setting-control data-buttons"><button class="settings-action" onClick={() => file.current?.click()}>import</button><button class="settings-action" onClick={exportFile}>export</button><input ref={file} type="file" accept="application/json" hidden onChange={(e) => { void importFile((e.currentTarget as HTMLInputElement).files?.[0]); (e.currentTarget as HTMLInputElement).value = ""; }}/></div></div>
+      <div class="setting-row"><div><h3>reset settings</h3><p>Puts every setting back to its default. Your runs stay.</p></div><div class="setting-control"><button class="settings-action" onClick={() => { if (window.confirm("Reset all settings to their defaults?")) onReplaceSettings(DEFAULTS); }}>reset settings</button></div></div>
+      <div class="setting-row"><div><h3>delete runs</h3><p>Erases your whole run history. There is no undo.</p></div><div class="setting-control"><button class="settings-action destructive" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClearRuns(); }}>delete all runs</button></div></div>
+    </section>}
+    {groups.length === 0 && !matchesData && <p class="settings-empty">No setting matches “{filter}”.</p>}
+  </main>;
+}
+
+function slug(value: string) { return value.replace(/\s+/g, "-"); }
+function SettingRow({ def, settings, onChange }: { def: SettingDef; settings: Settings; onChange: Props["onChange"] }) {
+  const full = def.kind === "theme" || (def.kind === "font" && (def.key === "font" || def.key === "articleFont")) || def.kind === "colors" || def.kind === "articles";
+  return <div class={`setting-row ${full ? "setting-row-full" : ""}`}><div class="setting-copy"><h3>{def.title}</h3>{def.desc && <p>{def.desc}</p>}</div><div class="setting-control">{def.kind === "choice" ? <Choice def={def} value={settings[def.key]} onChange={onChange}/> : def.kind === "range" ? <Range def={def} value={settings[def.key] as number} onChange={onChange}/> : def.kind === "theme" ? <ThemePicker settings={settings} onChange={onChange}/> : def.kind === "font" ? <FontPicker def={def} settings={settings} onChange={onChange}/> : def.kind === "colors" ? <ColorPicker settings={settings} onChange={onChange}/> : def.kind === "article" ? <ArticleField settings={settings} onChange={onChange}/> : <BannedField settings={settings} onChange={onChange}/>}</div></div>;
+}
+function Choice({ def, value, onChange }: { def: SettingDef; value: unknown; onChange: Props["onChange"] }) {
+  const choices = def.options ?? [];
+  const change = (raw: string) => {
+    const item = choices.find(([candidate]) => String(candidate) === raw)?.[0];
+    if (item !== undefined) onChange(def.key, item);
+  };
+  if (choices.length > 10) return <select aria-label={def.title} value={String(value)} onChange={(e) => change((e.currentTarget as HTMLSelectElement).value)}>{choices.map(([key, label]) => <option value={String(key)}>{label}</option>)}</select>;
+  return <div class="choice-list" role="group" aria-label={def.title}>{choices.map(([key, label]) => <button class="choice" aria-pressed={value === key} onClick={() => onChange(def.key, key)}>{label}</button>)}</div>;
+}
+function Range({ def, value, onChange }: { def: SettingDef; value: number; onChange: Props["onChange"] }) {
+  return <div class="range-control"><input aria-label={def.title} type="range" min={def.min} max={def.max} step={def.step} value={value} onInput={(e) => onChange(def.key, Number((e.currentTarget as HTMLInputElement).value))}/><output>{value}{def.unit}</output></div>;
+}
+function ThemePicker({ settings, onChange }: { settings: Settings; onChange: Props["onChange"] }) {
+  const names = Object.keys(THEMES) as (keyof typeof THEMES)[];
+  return <div class="theme-groups">{([["dark", names.filter((name) => DARK_THEMES.has(name))], ["light", names.filter((name) => !DARK_THEMES.has(name))]] as const).map(([label, list]) => <div class="theme-grid" role="group" aria-label={`${label} themes`}>{list.map((name) => <button class="theme-option" aria-pressed={settings.theme === name} style={{ background: THEMES[name].bg, color: THEMES[name].text }} onClick={() => onChange("theme", name)}><span>{name}</span><span class="theme-colors" aria-hidden="true">{[THEMES[name].main, THEMES[name].sub, THEMES[name].text].map((color) => <i style={{ background: color }}/>)}</span></button>)}</div>) }<button class="theme-option custom-theme-option" aria-pressed={settings.theme === "custom"} onClick={() => onChange("theme", "custom")}>custom</button></div>;
+}
+function FontPicker({ def, settings, onChange }: { def: SettingDef; settings: Settings; onChange: Props["onChange"] }) {
+  const fonts = def.key === "articleFont" ? ARTICLE_FONTS : UI_FONTS;
+  const selected = settings[def.key] as string;
+  return <div class="font-grid" role="group" aria-label={def.title}>{Object.entries(fonts).map(([name, family]) => <button class="font-option" aria-pressed={selected === name} style={{ fontFamily: family }} onClick={() => onChange(def.key, name)}>{name}</button>)}</div>;
+}
+function ColorPicker({ settings, onChange }: { settings: Settings; onChange: Props["onChange"] }) {
+  return <div class="color-grid">{COLOR_FIELDS.map(([key, label]) => <label>{label}<input type="color" value={settings.customTheme[key]} onInput={(e) => onChange("customTheme", { ...settings.customTheme, [key]: (e.currentTarget as HTMLInputElement).value })}/></label>)}</div>;
+}
+function ArticleField({ settings, onChange }: { settings: Settings; onChange: Props["onChange"] }) {
+  return <div class="article-setting"><input aria-label="List article" value={settings.list} placeholder="Wikipedia list article" onInput={(e) => onChange("list", (e.currentTarget as HTMLInputElement).value)}/></div>;
+}
+function BannedField({ settings, onChange }: { settings: Settings; onChange: Props["onChange"] }) {
+  const [draft, setDraft] = useState("");
+  const add = () => { const title = draft.trim(); if (title && !settings.banned.includes(title)) onChange("banned", [...settings.banned, title]); setDraft(""); };
+  return <div><div class="article-setting"><input aria-label="Ban an article" value={draft} placeholder="article to ban" onInput={(e) => setDraft((e.currentTarget as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); }}}/><button class="settings-action" onClick={add}>ban</button></div>{settings.banned.length > 0 && <ul class="banned-list">{settings.banned.map((title) => <li><button class="settings-action" aria-label={`Remove ${title}`} onClick={() => onChange("banned", settings.banned.filter((item) => item !== title))}>{title} ×</button></li>)}</ul>}</div>;
+}
