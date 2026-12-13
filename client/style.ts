@@ -150,7 +150,7 @@ html[data-scheme="light"] { color-scheme: light; }
 .settings-nav a { padding:4px 6px; color:var(--sub); font-size:13px; text-decoration:none; }
 .settings-nav a:hover { color:var(--text); }
 .settings-group { display:flex; flex-direction:column; gap:28px; scroll-margin-top:20px; }
-.settings-group > h2 { margin:0; color:var(--main); font-size:24px; font-weight:400; }
+.settings-group > h2 { margin:0 0 -12px; color:var(--main); font-size:24px; font-weight:400; }
 .setting-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px, 1fr); align-items:center; gap:22px 38px; }
 .setting-copy h3 { margin:0; color:var(--sub); font-size:15px; font-weight:400; }
 .setting-copy p { max-width:56ch; margin:4px 0 0; color:var(--sub); font-size:13px; line-height:1.55; }
