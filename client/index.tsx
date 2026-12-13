@@ -14,6 +14,7 @@ type Outcome = "finished" | "quit" | "time" | "clicks";
 type Step = { title: string; at: number };
 type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[] };
 type Article = { title: string; html: string; links: string[] };
+type PreparedPair = { from: string; to: string; desc: { from: string; to: string } };
 const KEY = "wikisprint.lakebed.v1";
 const API = "https://en.wikipedia.org/w/api.php";
 const descriptions = new Map<string, Promise<string>>();
@@ -59,6 +60,7 @@ async function description(title: string) {
   return pending;
 }
 const choose = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
+const pairSettingsKey = (settings: Settings) => JSON.stringify([settings.pool, settings.list, settings.listFor, settings.avoidDirect, settings.banned, settings.descriptions]);
 const readLocal = (): { runs: Run[]; settings: Settings } => {
   try { const value = JSON.parse(localStorage.getItem(KEY) ?? "{}"); return { runs: Array.isArray(value.runs) ? value.runs : [], settings: cleanSettings(value.settings) }; }
   catch { return { runs: [], settings: DEFAULTS }; }
@@ -126,8 +128,12 @@ export function App() {
   const [systemDark, setSystemDark] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches);
   const [activeContents, setActiveContents] = useState(false);
   const [sections, setSections] = useState<{ id: string; text: string; level: number }[]>([]);
+  const activePairSettingsKey = useRef(pairSettingsKey(settings));
+  activePairSettingsKey.current = pairSettingsKey(settings);
   const articleHost = useRef<HTMLDivElement>(null);
   const articleCache = useRef(new Map<string, Article>());
+  const preparedPair = useRef<{ key: string; value: PreparedPair } | null>(null);
+  const preparingPair = useRef<{ key: string; promise: Promise<PreparedPair> } | null>(null);
   const identityLoaded = useRef(false);
   const saveTimer = useRef<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -216,6 +222,10 @@ export function App() {
     void deal();
   }, [pair.from, phase, page]);
   useEffect(() => {
+    if (page !== "play" || phase === "running" || !pair.from || !pair.to) return;
+    void warmNextPair(settings).catch(() => {});
+  }, [page, phase, pair.from, pair.to, pairSettingsKey(settings)]);
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = target.matches("input, textarea, select");
@@ -245,37 +255,57 @@ export function App() {
     window.addEventListener("popstate", onPop); return () => window.removeEventListener("popstate", onPop);
   }, [phase, steps, settings.back]);
 
-  async function deal() {
-    setLoading(true); setNotice(""); setPhase("idle"); setArticle(null); setResult(null); setDesc({ from: "", to: "" });
-    try {
-      let from = "", to = "";
-      const listTitles = settings.pool === "list" ? readList((await loadArticle(settings.list)).html) : null;
-      if (listTitles && listTitles.length < 2) throw new Error(`Couldn't find enough articles on “${settings.list}”. Choose another list in settings.`);
-      let dealt = false;
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const sourceFor = (end: "start" | "target") => settings.pool === "list" && settings.listFor !== "both" && settings.listFor !== end ? popular as string[] : listTitles;
-        if (settings.pool === "anything") {
-          const random = await wikiQuery<{ query: { random: { title: string }[] } }>({ action: "query", list: "random", rnnamespace: "0", rnminsize: "4000", rnlimit: "2" });
-          [from, to] = random.query.random.map((entry) => entry.title);
-        } else {
-          const widePool = settings.pool === "wide" ? await fetch("/pools/wide.json").then((r) => r.json() as Promise<string[]>) : null;
-          const firstPool = sourceFor("start") ?? widePool ?? popular as string[];
-          const secondPool = sourceFor("target") ?? widePool ?? popular as string[];
-          from = choose(firstPool); to = choose(secondPool.filter((title) => title !== from));
-        }
-        if (settings.banned.some((name) => cleanTitle(name) === cleanTitle(from) || cleanTitle(name) === cleanTitle(to))) continue;
-        const first = await loadArticle(from); const last = await loadArticle(to);
-        if (!settings.avoidDirect || !first.links.includes(last.title)) {
-          const bylines = settings.descriptions ? await Promise.all([description(first.title), description(last.title)]) : ["", ""];
-          setPair({ from: first.title, to: last.title }); setDesc({ from: bylines[0], to: bylines[1] });
-          articleCache.current.set(first.title, first); articleCache.current.set(last.title, last);
-          dealt = true;
-          break;
-        }
+  async function preparePair(forSettings: Settings): Promise<PreparedPair> {
+    const listTitles = forSettings.pool === "list" ? readList((await loadArticle(forSettings.list)).html) : null;
+    if (listTitles && listTitles.length < 2) throw new Error(`Couldn't find enough articles on “${forSettings.list}”. Choose another list in settings.`);
+    const widePool = forSettings.pool === "wide" ? await fetch("/pools/wide.json").then((r) => r.json() as Promise<string[]>) : null;
+    const sourceFor = (end: "start" | "target") => forSettings.pool === "list" && forSettings.listFor !== "both" && forSettings.listFor !== end ? popular as string[] : listTitles;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      let from: string, to: string;
+      if (forSettings.pool === "anything") {
+        const random = await wikiQuery<{ query: { random: { title: string }[] } }>({ action: "query", list: "random", rnnamespace: "0", rnminsize: "4000", rnlimit: "2" });
+        [from, to] = random.query.random.map((entry) => entry.title);
+      } else {
+        const firstPool = sourceFor("start") ?? widePool ?? popular as string[];
+        const secondPool = sourceFor("target") ?? widePool ?? popular as string[];
+        from = choose(firstPool); to = choose(secondPool.filter((title) => title !== from));
       }
-      if (!dealt) throw new Error("Couldn't find a pair under these settings. Try another article pool or turn off one-click filtering.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Couldn't choose a pair."); }
-    setLoading(false);
+      if (forSettings.banned.some((name) => cleanTitle(name) === cleanTitle(from) || cleanTitle(name) === cleanTitle(to))) continue;
+      const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
+      if (forSettings.avoidDirect && first.links.includes(last.title)) continue;
+      const bylines = forSettings.descriptions ? await Promise.all([description(first.title), description(last.title)]) : ["", ""];
+      articleCache.current.set(first.title, first); articleCache.current.set(last.title, last);
+      return { from: first.title, to: last.title, desc: { from: bylines[0], to: bylines[1] } };
+    }
+    throw new Error("Couldn't find a pair under these settings. Try another article pool or turn off one-click filtering.");
+  }
+  function warmNextPair(forSettings: Settings) {
+    const key = pairSettingsKey(forSettings);
+    if (preparedPair.current?.key === key) return Promise.resolve(preparedPair.current.value);
+    if (preparingPair.current?.key === key) return preparingPair.current.promise;
+    const promise = preparePair(forSettings).then((value) => {
+      if (activePairSettingsKey.current === key) preparedPair.current = { key, value };
+      return value;
+    }).finally(() => { if (preparingPair.current?.promise === promise) preparingPair.current = null; });
+    preparingPair.current = { key, promise };
+    return promise;
+  }
+  async function deal() {
+    const key = pairSettingsKey(settings);
+    setNotice(""); setResult(null); setPhase("idle"); setArticle(null);
+    const ready = preparedPair.current?.key === key ? Promise.resolve(preparedPair.current.value) : warmNextPair(settings);
+    if (!preparedPair.current?.key || preparedPair.current.key !== key) setLoading(true);
+    try {
+      const next = await ready;
+      if (activePairSettingsKey.current !== key) { setLoading(false); return; }
+      preparedPair.current = null;
+      setPair({ from: next.from, to: next.to }); setDesc(next.desc);
+      setLoading(false);
+      void warmNextPair(settings).catch(() => {});
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Couldn't choose a pair.");
+      setLoading(false);
+    }
   }
   async function start() {
     if (!pair.from || !pair.to || loading) return;
@@ -321,6 +351,7 @@ export function App() {
   }
   function update(key: keyof Settings, value: unknown) {
     const next = { ...settings, [key]: value } as Settings; setSettings(next);
+    if (["pool", "list", "listFor", "avoidDirect", "banned", "descriptions"].includes(key)) preparedPair.current = null;
     if (["pool", "list", "listFor", "avoidDirect", "banned"].includes(key)) setPair({ from: "", to: "" });
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch((error) => setNotice(error instanceof Error ? error.message : "Settings sync failed.")), 650);
@@ -360,7 +391,7 @@ export function App() {
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen"}</span></p>}
     </main> : null}
-    {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
+    {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
     {page === "profile" && phase !== "running" && <main class="content-page"><h1>profile</h1><div class="account-panel"><div><strong>{auth.isSignedIn ? `Signed in as ${auth.displayName || "Google account"}` : "Using this browser"}</strong><p>{auth.isSignedIn ? "Your runs and settings sync across devices." : "Play without an account, or sign in to keep runs and settings across devices."}</p></div>{auth.isSignedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary"/>}</div><dl class="stats-list"><div><dt>runs</dt><dd>{counts.total}</dd></div><div><dt>reached target</dt><dd>{counts.wins}</dd></div></dl><div class="history-list"><h2>recent runs</h2>{runs.slice(0, 30).map((run) => <div class="history-row"><span>{run.from} → {run.to}</span><span>{run.outcome === "finished" ? `${formatTime(run.timeMs, settings.timerDecimals)}s` : run.outcome}</span><span>{run.steps.length - 1} clicks</span></div>)}</div>{runs.length > 0 && <button class="plain-button danger" onClick={() => { setRuns([]); void clearCloudRuns(); }}>clear run history</button>}</main>}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><button onClick={() => setPage("settings")}>{settings.theme} theme</button></footer>}
