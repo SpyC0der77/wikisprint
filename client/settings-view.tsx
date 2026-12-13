@@ -66,7 +66,15 @@ function Range({ def, value, onChange }: { def: SettingDef; value: number; onCha
 }
 function ThemePicker({ settings, onChange }: { settings: Settings; onChange: Props["onChange"] }) {
   const names = Object.keys(THEMES) as (keyof typeof THEMES)[];
-  return <div class="theme-groups">{([["dark", names.filter((name) => DARK_THEMES.has(name))], ["light", names.filter((name) => !DARK_THEMES.has(name))]] as const).map(([label, list]) => <div class="theme-grid" role="group" aria-label={`${label} themes`}>{list.map((name) => <button class="theme-option" aria-pressed={settings.theme === name} style={{ background: THEMES[name].bg, color: THEMES[name].text }} onClick={() => onChange("theme", name)}><span>{name}</span><span class="theme-colors" aria-hidden="true">{[THEMES[name].main, THEMES[name].sub, THEMES[name].text].map((color) => <i style={{ background: color }}/>)}</span></button>)}</div>) }<button class="theme-option custom-theme-option" aria-pressed={settings.theme === "custom"} onClick={() => onChange("theme", "custom")}>custom</button></div>;
+  const groups: [string, (keyof typeof THEMES | "custom")[]][] = [
+    ["dark", names.filter((name) => DARK_THEMES.has(name))],
+    ["light", [...names.filter((name) => !DARK_THEMES.has(name)), "custom"]],
+  ];
+  return <div class="theme-groups">{groups.map(([label, list]) => <div class="theme-grid" role="group" aria-label={label === "light" ? "light themes and custom" : `${label} themes`}>
+    {list.map((name) => name === "custom"
+      ? <button class="theme-option custom-theme-option" aria-pressed={settings.theme === "custom"} onClick={() => onChange("theme", "custom")}>custom</button>
+      : <button class="theme-option" aria-pressed={settings.theme === name} style={{ background: THEMES[name].bg, color: THEMES[name].text }} onClick={() => onChange("theme", name)}><span>{name}</span><span class="theme-colors" aria-hidden="true">{[THEMES[name].main, THEMES[name].sub, THEMES[name].text].map((color) => <i style={{ background: color }}/>)}</span></button>)}
+  </div>)}</div>;
 }
 function FontPicker({ def, settings, onChange }: { def: SettingDef; settings: Settings; onChange: Props["onChange"] }) {
   const fonts = def.key === "articleFont" ? ARTICLE_FONTS : UI_FONTS;
