@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "project": {
+    "catalog": "prod",
+    "initializedAt": "2026-08-23T21:53:40.195Z",
+    "merchantDisplayName": null,
+    "merchantId": "acct_1QTqUHC8hs4ONeDU",
+    "projectId": "project_61VH7I4NklZcuZfGX16RdERdKkSQZaCQRUg89FVBYJAG",
+    "projectName": "wikisprint"
+  },
+  "providers": {
+    "supabase": {
+      "accountRequestId": "fprvcnn_61UUSMFCm734VhQUq16RdERdKkSQZaCQRUg89FVBY9eC",
+      "configuration": {},
+      "linkedAt": "2026-04-11T16:28:51.738Z",
+      "providerId": "prvdr_61UIXYHdsyF69pZbG52n2",
+      "providerName": "Supabase",
+      "redirectUrl": null,
+      "requestedAt": "2026-04-11T16:28:51.738Z",
+      "status": "complete"
+    }
+  },
+  "resources": {
+    "supabase-plan": {
+      "configuration": {},
+      "createdAt": "2026-08-23T21:54:41.616Z",
+      "lastRevealedAt": "2026-08-23T21:54:41.855Z",
+      "lastStatus": "complete",
+      "name": "supabase-plan",
+      "providerId": "prvdr_61UIXYHdsyF69pZbG52n2",
+      "providerName": "Supabase",
+      "resourceId": "fres_61VH7IywHzcE9ZvNh16RdERdKkSQZaCQRUg89FVBYE7U",
+      "serviceId": "free"
+    },
+    "supabase-project": {
+      "configuration": {
+        "name": "wikisprint"
+      },
+      "createdAt": "2026-08-23T21:55:11.715Z",
+      "lastRevealedAt": "2026-08-23T21:55:11.960Z",
+      "lastStatus": "complete",
+      "name": "supabase-project",
+      "providerId": "prvdr_61UIXYHdsyF69pZbG52n2",
+      "providerName": "Supabase",
+      "resourceId": "fres_61VH7JDOhS2i9EvvK16RdERdKkSQZaCQRUg89FVBYCrY",
+      "serviceId": "project"
+    }
+  }
+}

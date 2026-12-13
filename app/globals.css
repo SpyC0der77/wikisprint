@@ -1,26 +1,175 @@
+/* Wikipedia's stylesheet loads into the "wikipedia" layer, so it can't beat ours. */
+@layer theme, base, wikipedia, components, utilities;
 @import "tailwindcss";
-
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@import "./wiki.css" layer(components);
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--bg);
+  --color-alt: var(--alt);
+  --color-sub: var(--sub);
+  --color-text: var(--text);
+  --color-main: var(--main);
+  --color-link: var(--link);
+  --color-error: var(--error);
+  --color-on-main: var(--on-main);
+  --font-sans: var(--font-ui);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    font-size: var(--ui-size);
+    color-scheme: light;
+    background: var(--bg);
+  }
+  html[data-scheme="dark"] {
+    color-scheme: dark;
+  }
+  body {
+    min-height: 100dvh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--main);
+    outline-offset: 2px;
+  }
+  /* Keep the text color when selected. A solid highlight that flips light text
+     dark makes the selection look like it nudges the glyphs; a wash behind the
+     same colored text keeps them visually still. */
+  ::selection {
+    background: color-mix(in srgb, var(--main) 42%, transparent);
+    color: var(--text);
+  }
+  input {
+    caret-color: var(--main);
+  }
+  input::placeholder {
+    color: var(--sub);
+    opacity: 1;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5em;
+    min-height: 2.5rem;
+    padding: 0.4rem 0.9rem;
+    border-radius: 0.5rem;
+    background: var(--alt);
+    color: var(--text);
+    text-align: center;
+    transition: background-color 0.125s, color 0.125s;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--text);
+    color: var(--bg);
+  }
+  .btn[aria-pressed="true"],
+  .btn[data-primary] {
+    background: var(--main);
+    color: var(--on-main);
+  }
+  .btn[data-danger]:hover:not(:disabled) {
+    background: var(--error);
+    color: var(--bg);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+  }
+
+  .text-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5em;
+    min-height: 2.5rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: 0.5rem;
+    color: var(--sub);
+    transition: color 0.125s;
+  }
+  .text-btn:hover,
+  .text-btn[aria-current="page"] {
+    color: var(--text);
+  }
+
+  .field {
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--alt);
+    color: var(--text);
+  }
+
+  kbd {
+    display: inline-block;
+    padding: 0 0.4em;
+    border-radius: 0.25rem;
+    background: var(--sub);
+    color: var(--bg);
+    font: inherit;
+    font-size: 0.8em;
+    line-height: 1.5;
+  }
+
+  .appear {
+    animation: appear 0.18s ease-out;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* Only shows up when a click outran the download. */
+  .wait-bar {
+    position: absolute;
+    inset-inline: 0;
+    height: 2px;
+    overflow: hidden;
+    opacity: 0;
+    animation: appear-late 0s 0.15s forwards;
+  }
+  .wait-bar::after {
+    content: "";
+    display: block;
+    width: 30%;
+    height: 100%;
+    background: var(--main);
+    animation: slide 0.9s ease-in-out infinite alternate;
+  }
+  @keyframes appear-late {
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes slide {
+    to {
+      transform: translateX(233%);
+    }
+  }
+}
+
+html[data-motion="false"] *,
+html[data-motion="false"] *::after {
+  animation-duration: 0s !important;
+  transition-duration: 0s !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
 }

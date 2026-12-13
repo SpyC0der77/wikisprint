@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# wikisprint
 
-## Getting Started
+Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.
 
-First, run the development server:
+## Run it
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```sh
+pnpm install
+pnpm dev      # http://localhost:3000
+pnpm check    # type check, lint and tests
+pnpm build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+It works without any setup. Runs and settings are saved in the browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Accounts
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Accounts sync runs and settings between devices through Supabase. They turn on when these are set in `.env.local`:
 
-## Learn More
+```
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+```
 
-To learn more about Next.js, take a look at the following resources:
+Then run `supabase/migrations/0001_accounts.sql` against the database, in the Supabase SQL editor or with `supabase db push`. Add your site's `/profile` URL to the allowed redirect URLs, so confirmation emails come back to the right place.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## How it works
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Every page is static. The browser talks to Wikipedia directly, so there is no server between a click and an article.
 
-## Deploy on Vercel
+| File | What it does |
+| --- | --- |
+| `lib/wiki.ts` | Downloads, cleans and caches articles, and loads links ahead of clicks |
+| `lib/game.ts` | The current pair, the run and the clock |
+| `lib/pairs.ts` | Deals random pairs and keeps two downloaded in advance |
+| `lib/settings.ts` | Every setting, and the options shown on the settings page |
+| `lib/look.ts` | Default settings, and how they turn into CSS |
+| `lib/themes.ts` | Themes |
+| `lib/runs.ts`, `lib/stats.ts` | Run history and statistics |
+| `lib/account.ts` | Sign in and sync |
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+To add a setting, put its default in `lib/look.ts` and its row in `lib/settings.ts`. The settings page, search, import and sync pick it up from there. A theme is one line in `lib/themes.ts`.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The random pools come from Wikipedia's [vital articles](https://en.wikipedia.org/wiki/Wikipedia:Vital_articles). Rebuild them with `node scripts/build-pools.mjs`.
