@@ -400,7 +400,7 @@ export function App() {
       </nav>
       <button class="nav-button account-link" onClick={() => setPage("profile")}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</button>
     </header>}
-    {notice && <div class={`toast${noticeLeaving ? " toast-leaving" : ""}`} role="status" aria-live="polite"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg><span>{notice}</span></div>}
+    {notice && <div key="notice" class={`toast${noticeLeaving ? " toast-leaving" : ""}`} role="status" aria-live="polite"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg><span>{notice}</span></div>}
     {phase === "running" && page === "play" && article ? <div class="run-screen">
       {settings.hudPosition === "top" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
       <div class="article-stage">
