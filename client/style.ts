@@ -1,6 +1,21 @@
-export const styles = `@import url("https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&family=Fira+Code:wght@400;700&family=IBM+Plex+Mono:wght@400;700&family=Inter:wght@400;700&family=JetBrains+Mono:wght@400;700&family=Lexend:wght@400;700&family=Nunito:wght@400;700&family=Roboto+Mono:wght@400;700&family=Source+Serif+4:wght@400;700&family=Space+Mono:wght@400;700&display=swap");
-@layer theme, base, wikipedia, components;
-@import url("https://en.wikipedia.org/w/load.php?lang=en&modules=mediawiki.skinning.content|mediawiki.skinning.interface|mediawiki.page.gallery.styles|ext.cite.styles|ext.math.styles|ext.pygments|site.styles&only=styles&skin=vector") layer(wikipedia);
+export const styles = `@layer base, reset, wikipedia, components;
+@import url("https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&family=Fira+Code:wght@400;700&family=IBM+Plex+Mono:wght@400;700&family=Inter:wght@400;700&family=JetBrains+Mono:wght@400;700&family=Lexend:wght@400;700&family=Nunito:wght@400;700&family=Roboto+Mono:wght@400;700&family=Source+Serif+4:wght@400;700&family=Space+Mono:wght@400;700&display=swap");
+/* The same skin and site styles an article page loads, so Wikipedia's own rules do the typography. */
+@import url("https://en.wikipedia.org/w/load.php?lang=en&modules=ext.cite.parsoid.styles%7Cext.cite.styles%7Cext.readingLists.bookmark.icons%2Cstyles%7Cext.tmh.player.styles%7Cext.uls.interlanguage%7Cext.visualEditor.desktopArticleTarget.noscript%7Cext.wikimediaBadges%7Cext.wikimediaBadges.ulsV2%7Cext.wikimediamessages.styles%7Cjquery.makeCollapsible.styles%7Cmediawiki.skins.legacy%7Cskins.vector.icons%2Cstyles%7Cskins.vector.search.codex.styles%7Cwikibase.client.init&only=styles&skin=vector-2022") layer(wikipedia);
+@import url("https://en.wikipedia.org/w/load.php?lang=en&modules=site.styles&only=styles&skin=vector-2022") layer(wikipedia);
+
+/* The app's reset zeroes user-agent table defaults that Wikipedia's stylesheet builds on. */
+@layer reset {
+  .wiki-page :where(table) { border-collapse: separate; border-spacing: 2px; }
+  .wiki-page :where(th, td) { padding: 1px; }
+  /* The same reset turns images into full-width blocks; Wikipedia lays them out inline. */
+  .wiki-body :where(img) { display: inline; max-width: none; margin: 0; }
+  /* And it makes hr inherit the text color and gives every element a solid border style;
+     Wikipedia keeps the user-agent gray hr and borderless heading wrappers. */
+  .wiki-body :where(hr) { color: gray; }
+  .wiki-body :where(.mw-heading) { border-top-style: none; }
+}
+@media (max-width: 720px) { .wiki-body :where(img) { max-width: 100%; height: auto; } }
 
 :root {
   --bg: #2b2c2e;
@@ -9,6 +24,7 @@ export const styles = `@import url("https://fonts.googleapis.com/css2?family=Atk
   --text: #dcd8cc;
   --main: #f0b43c;
   --error: #e0605e;
+  --top-inset: max(env(safe-area-inset-top, 0px), var(--visual-viewport-top, 0px));
   font-family: var(--font-ui, "Roboto Mono"), "SFMono-Regular", Consolas, monospace;
   color: var(--text);
   background: var(--bg);
@@ -16,15 +32,18 @@ export const styles = `@import url("https://fonts.googleapis.com/css2?family=Atk
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html, body, #root { width: 100%; min-height: 100%; margin: 0; }
-body { min-height: 100vh; background: var(--bg); color: var(--text); line-height: 1.5; -webkit-tap-highlight-color: transparent; }
+html, body, #app, #root { width: 100%; height: auto; min-height: 100%; margin: 0; }
+body { min-height: 100vh; min-height: 100dvh; background: var(--bg); color: var(--text); line-height: 1.5; -webkit-tap-highlight-color: transparent; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-a { color: var(--main); text-underline-offset: .18em; }
+/* Layered so Wikipedia's own link colors win inside the article. */
+@layer base {
+  a { color: var(--main); text-underline-offset: .18em; }
+}
 ::selection { background: color-mix(in srgb, var(--main) 42%, transparent); color: var(--text); }
 :focus-visible { outline: 2px solid var(--main); outline-offset: 3px; }
-.app-shell { width: min(100% - 48px, 1120px); min-height: 100vh; margin: 0 auto; display: flex; flex-direction: column; }
-.topbar { min-height: 76px; display: flex; align-items: center; gap: 22px; padding: 15px 0; }
+.app-shell { width: min(100% - 48px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px), 1120px); min-height: 100vh; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column; }
+.topbar { min-height: 76px; flex-shrink: 0; position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; padding: calc(15px + var(--top-inset, 0px)) 0 15px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; padding: 4px 0; color: var(--text); background: transparent; border: 0; font-size: 24px; letter-spacing: -.04em; white-space: nowrap; }
 .logo { width: 40px; height: 24px; }
 .topbar nav { flex: 1; display: flex; align-items: center; gap: 4px; }
@@ -77,38 +96,32 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
 .history-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 90px; gap: 12px; padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent); font-size: 13px; }
 .history-row span:nth-child(n+2) { color: var(--sub); text-align: right; }
 .danger { color: var(--error); padding-left: 0; }
-.notice { position: fixed; z-index: 10; top: 76px; left: 50%; max-width: calc(100vw - 32px); margin: 0; padding: 8px 14px; transform: translateX(-50%); background: var(--text); color: var(--bg); font-size: 14px; }
+.notice { position: fixed; z-index: 10; top: calc(76px + var(--top-inset, 0px)); left: 50%; max-width: calc(100vw - 32px); margin: 0; padding: 8px 14px; transform: translateX(-50%); background: var(--text); color: var(--bg); font-size: 14px; }
 .suggestions { position: absolute; z-index: 12; top: calc(100% + 8px); left: 0; width: min(100%, 520px); max-height: 280px; overflow: auto; background: var(--alt); border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
 .suggestions button { display: block; width: 100%; padding: 8px 10px; border: 0; background: transparent; color: var(--text); text-align: left; }
 .suggestions button:hover { background: color-mix(in srgb, var(--main) 18%, var(--alt)); }
-.run-screen { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
-.run-bar { min-height: 56px; display: flex; align-items: center; gap: 22px; padding: 5px 22px; background: var(--bg); }
+.run-screen { position: fixed; inset: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); }
+.run-bar { min-height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 22px; padding: calc(5px + var(--top-inset, 0px)) max(22px, env(safe-area-inset-right, 0px)) 5px max(22px, env(safe-area-inset-left, 0px)); background: var(--bg); }
 .run-target { flex: 1; min-width: 0; overflow: hidden; color: var(--sub); text-overflow: ellipsis; white-space: nowrap; }
 .run-target strong { color: var(--text); font-weight: 400; }
 .run-count { white-space: nowrap; }
 .run-clock { color: var(--main); font-size: 23px; font-variant-numeric: tabular-nums; }
 .article-scroll { flex: 1; min-height: 0; overflow-y: auto; background: var(--bg); outline: 0; }
-.wiki-page { max-width: 960px; margin: 0 auto; padding: 24px 20px 64px; color: var(--text); font-family: var(--article-font,sans-serif); font-size: var(--article-size,16px); line-height: 1.6; overflow-wrap: break-word; }
-.wiki-page > h1 { margin: 0 0 12px; padding-bottom: 5px; border-bottom: 1px solid color-mix(in srgb, var(--text) 26%, transparent); font-size: 1.9em; line-height: 1.25; font-weight: 500; }
+.wiki-page { width: 100%; margin: 0; padding: 24px max(20px, calc((100% - var(--article-width,960px)) / 2)) 64px; background: var(--w-bg,#fff); color: var(--w-text,#202122); font-family: var(--article-font,sans-serif); font-size: var(--article-size,16px); --font-size-medium: var(--article-size,16px); --line-height-content: var(--article-line,1.625); }
+/* Vector lays the title and page tools out in a grid for its own sidebar chrome. This app shows
+   the article on its own, so the article column fills the page and everything inside keeps
+   Vector's own styles. */
+.wiki-page .mw-body { display: block; }
 .wiki-body { display: flow-root; }
-.wiki-body p { margin: .5em 0 1em; }
-.wiki-body .mw-heading { margin: 1.4em 0 .4em; }
-.wiki-body h2, .wiki-body h3, .wiki-body h4 { color: var(--text); font-weight: 600; line-height: 1.35; }
-.wiki-body h2 { border-bottom: 1px solid color-mix(in srgb, var(--text) 20%, transparent); font-size: 1.5em; }
-.wiki-body h3 { font-size: 1.2em; }
-.wiki-body a[data-article] { color: var(--main); text-decoration: none; cursor: pointer; }
+.wiki-body a[data-article] { color: var(--w-link,#36c); cursor: pointer; }
 .wiki-body a[data-article]:hover { text-decoration: underline; }
-.wiki-body a[data-target="true"] { border-radius: 2px; padding-inline: .18em; background: var(--main); color: var(--bg); }
+.wiki-body a[data-target="true"] { border-radius: 2px; padding-inline: .18em; background: var(--main); color: var(--bg) !important; }
 .wiki-body a:not([href]) { color: inherit; cursor: default; }
-.wiki-body img { max-width: 100%; height: auto; }
-.wiki-body table { max-width: 100%; border-collapse: collapse; color: inherit; }
-.wiki-body th, .wiki-body td { padding: 4px 7px; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); }
-.wiki-body figure, .wiki-body .infobox, .wiki-body .sidebar, .wiki-body .navbox { max-width: 100%; background: var(--alt); }
-.wiki-body .mw-editsection, .wiki-body .navbar, .wiki-body .noprint:not(.gallery), .wiki-body .metadata:not(.sistersitebox), .wiki-body .shortdescription { display: none !important; }
-.article-credit { margin-top: 34px; color: var(--sub); font-size: 13px; }
+.wiki-body .mw-editsection { display: none !important; }
+.article-credit { margin-top: 34px; color: var(--w-sub,var(--sub)); font-size: 13px; }
 .loading-state { padding: 30vh 24px; color: var(--sub); text-align: center; }
 .bare-shell { width: 100%; }
-.zen-area { min-height: 100vh; width: min(100% - 40px, 720px); margin: 0 auto; align-items: center; justify-content: center; gap: 14px; padding: 56px 0; text-align: center; }
+.zen-area { min-height: 100vh; min-height: 100dvh; width: min(100% - 40px, 720px); margin: 0 auto; align-items: center; justify-content: center; gap: 14px; padding: calc(56px + var(--top-inset, 0px)) 0 56px; text-align: center; }
 .zen-area .pair-picker { width: 100%; align-items: center; gap: 42px; }
 .zen-area .pair-end { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 2px; }
 .zen-area .side-label { font-size: 15px; }
@@ -116,15 +129,17 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
 .zen-area .title-wrap input { text-align: center; }
 .zen-area .pair-actions { margin: 0; justify-content: center; }
 .zen-area .key-hints { margin: 16px 0 0; }
-.zen-label { position: fixed; top: 12px; left: 50%; padding: 5px 12px; transform: translateX(-50%); border: 0; background: transparent; color: var(--main); }
+.zen-label { position: fixed; z-index: 2; top: calc(12px + var(--top-inset, 0px)); left: 50%; padding: 5px 12px; transform: translateX(-50%); border: 0; background: transparent; color: var(--main); }
+@media (max-width: 680px) {
+  .topbar { min-height: 64px; gap: 4px 12px; }
+  .topbar nav { order: 3; flex: 0 0 100%; gap: 2px; overflow-x: auto; }
+  .nav-button { padding: 6px 8px; font-size: 13px; white-space: nowrap; }
+}
 @media (max-width: 620px) {
-  .app-shell { width: calc(100% - 32px); }
-  .topbar { min-height: 64px; gap: 8px; }
+  .app-shell { width: calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)); }
   .brand { gap: 6px; font-size: 19px; }
   .logo { width: 32px; }
-  .topbar nav { gap: 0; }
-  .nav-button { padding: 6px 7px; font-size: 13px; }
-  .account-link { max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .account-link { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pair-end { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
   .side-label { font-size: 15px; }
   .pair-actions { margin-left: 52px; }
@@ -132,7 +147,7 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
   .last-result { margin-left: 52px; font-size: 13px; }
   .setting-row { grid-template-columns: 1fr; gap: 10px; }
   .account-panel { align-items: flex-start; flex-direction: column; }
-  .run-bar { gap: 10px; padding-inline: 12px; }
+  .run-bar { gap: 10px; padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px)); }
   .run-count { font-size: 13px; }
   .run-clock { font-size: 19px; }
   .wiki-page { padding-inline: 15px; }
@@ -191,9 +206,9 @@ html[data-scheme="light"] { color-scheme: light; }
 .settings-empty { color:var(--sub); text-align:center; }
 .settings-page h1,.settings-page h2,.settings-page h3,.content-page h1,.content-page h2,.content-page h3 { color:var(--text); }
 .settings-group > h2 { color:var(--main); }
-.article-stage { display:flex; flex:1; min-height:0; }
+.article-stage { position:relative; display:flex; flex:1; min-height:0; }
 .contents-sidebar { display:none; }
-.contents-sidebar.contents-open { position:absolute; z-index:3; inset:56px 0 0 auto; display:block; width:min(300px,85vw); overflow:auto; padding:12px; border-left:1px solid color-mix(in srgb,var(--text) 14%,transparent); background:var(--bg); }
+.contents-sidebar.contents-open { position:absolute; z-index:3; inset:0 0 0 auto; display:block; width:min(300px,85vw); overflow:auto; padding:12px; border-left:1px solid color-mix(in srgb,var(--text) 14%,transparent); background:var(--bg); }
 .contents-sidebar nav { display:flex; flex-direction:column; }
 .contents-sidebar nav button,.contents-close { padding:7px 9px; border:0; background:transparent; color:var(--sub); text-align:left; }
 .contents-sidebar nav button:hover,.contents-close:hover { color:var(--text); }
@@ -207,11 +222,14 @@ html[data-scheme="light"] { color-scheme: light; }
 .run-trail .trail-current { color:var(--text); }
 .run-quit { min-height:36px; padding:5px 9px; border:0; background:transparent; color:var(--sub); }
 .run-quit:hover { color:var(--text); }
-.run-bar-bottom { order:2; }
-.wiki-page { width:min(100% - 40px,var(--article-width,960px)); max-width:none; background:var(--w-bg,var(--bg)); color:var(--w-text,var(--text)); font-family:var(--article-font,sans-serif); font-size:var(--article-size,16px); line-height:var(--article-line,1.6); }
+.run-bar-bottom { order:2; padding-top:5px; padding-bottom:calc(5px + env(safe-area-inset-bottom, 0px)); }
+.wiki-page { --w-bg:#fff; --w-text:#202122; --w-sub:#54595d; --w-link:#36c; }
+html[data-article="theme"][data-article-scheme="light"] .wiki-page { --w-bg:#fff; --w-text:#202122; --w-sub:#54595d; --w-link:#36c; }
+html[data-article="theme"][data-article-scheme="dark"] .wiki-page { --w-bg:#101418; --w-text:#eaecf0; --w-sub:#a2a9b1; --w-link:#88a3e8; }
 html[data-article="light"] .wiki-page { --w-bg:#fff; --w-text:#202122; --w-sub:#54595d; --w-link:#36c; }
 html[data-article="dark"] .wiki-page { --w-bg:#101418; --w-text:#eaecf0; --w-sub:#a2a9b1; --w-link:#88a3e8; }
-html[data-article="light"] .article-scroll,html[data-article="dark"] .article-scroll { background:var(--w-bg); }
+html[data-article="theme"][data-article-scheme="light"] .article-scroll,html[data-article="light"] .article-scroll { background:#fff; }
+html[data-article="theme"][data-article-scheme="dark"] .article-scroll,html[data-article="dark"] .article-scroll { background:#101418; }
 .wiki-body a[data-article] { color:var(--w-link,var(--main)); }
 html[data-underline="always"] .wiki-body a[data-article] { text-decoration:underline; }
 html[data-underline="hover"] .wiki-body a[data-article]:hover { text-decoration:underline; }
@@ -222,9 +240,9 @@ html[data-images="blur"] .wiki-body :is(figure,.gallery,.infobox,.thumb,.tmulti)
 html[data-images="hide"] .wiki-body :is(figure,.gallery,.infobox-image,.thumb,.tmulti,video,audio) { display:none!important; }
 html[data-infobox="false"] .wiki-body .infobox,html[data-navboxes="false"] .wiki-body :is(.navbox,.navbox-styles),html[data-references="false"] .wiki-body :is(sup.reference,.reflist,.references,.refbegin,.mw-references-wrap) { display:none!important; }
 html[data-motion="false"] *,html[data-motion="false"] *::after { animation-duration:0s!important; transition-duration:0s!important; }
-body :is(h1,h2,h3,h4) { color:var(--text); }
+.app-shell > :is(.settings-page,.content-page) :is(h1,h2,h3,h4) { color:var(--text); }
 @media (min-width:1100px) { .contents-sidebar { display:block; flex:0 0 220px; order:0; overflow:auto; padding:14px 10px; } .contents-close { display:none; } .contents-sidebar nav { position:sticky; top:12px; } }
 @media (max-width:900px) { .settings-page { width:100%; } .theme-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .font-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
-@media (max-width:620px) { .settings-page { gap:25px; padding-top:16px; } .settings-nav { justify-content:flex-start; margin-top:-16px; } .settings-group { gap:25px; } .setting-row { grid-template-columns:1fr; gap:10px; } .theme-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .font-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .color-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .run-bar { flex-wrap:wrap; min-height:52px; gap:6px 12px; padding:5px 10px; } .run-info { flex-basis:60%; } .target-hint { display:none; } .run-trail { order:5; max-width:100%; width:100%; } .run-clock { font-size:18px; } }
+@media (max-width:620px) { .settings-page { gap:25px; padding-top:16px; } .settings-nav { justify-content:flex-start; margin-top:-16px; } .settings-group { gap:25px; } .setting-row { grid-template-columns:1fr; gap:10px; } .theme-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .font-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .color-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .run-bar { flex-wrap:wrap; min-height:52px; gap:6px 12px; padding-top:calc(5px + var(--top-inset, 0px)); padding-bottom:5px; } .run-bar-bottom { padding-top:5px; padding-bottom:calc(5px + env(safe-area-inset-bottom, 0px)); } .run-info { flex-basis:60%; } .target-hint { display:none; } .run-trail { order:5; max-width:100%; width:100%; } .run-clock { font-size:18px; } }
 
 `;

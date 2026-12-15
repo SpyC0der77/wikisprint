@@ -6,6 +6,7 @@ import { THEMES } from "../shared/themes";
 import { styles } from "./style";
 import { ARTICLE_FONTS, DEFAULTS, UI_FONTS, cleanSettings, type Settings } from "./settings-data";
 import { SettingsView } from "./settings-view";
+import { cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
 
 const client = createClient<typeof app>();
 type Page = "play" | "settings" | "about" | "profile";
@@ -13,42 +14,16 @@ type Mode = "sprint" | "zen";
 type Outcome = "finished" | "quit" | "time" | "clicks";
 type Step = { title: string; at: number };
 type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[] };
-type Article = { title: string; html: string; links: string[] };
-type PreparedPair = { from: string; to: string; desc: { from: string; to: string } };
+type PreparedPair = { from: string; to: string };
 const KEY = "wikisprint.lakebed.v1";
 const API = "https://en.wikipedia.org/w/api.php";
 const descriptions = new Map<string, Promise<string>>();
 const DARK_THEMES = new Set(["lamplight", "visited link", "serika dark", "nord", "dracula", "gruvbox dark", "catppuccin mocha", "rose pine", "tokyo night", "one dark", "everforest", "solarized dark", "kanagawa", "terminal", "blackout", "botanical", "ultraviolet", "lagoon", "ember", "blueprint"]);
-const cleanTitle = (s: string) => s.replace(/_/g, " ").replace(/\s+/g, " ").trim().replace(/^./, (c) => c.toUpperCase());
-const articleFromHref = (href: string) => {
-  const match = href.match(/^(?:https?:)?(?:\/\/en\.wikipedia\.org)?\/wiki\/([^?#]+)/);
-  if (!match) return null;
-  try {
-    const title = cleanTitle(decodeURIComponent(match[1]));
-    return /^(Talk|User|Wikipedia|WP|File|MediaWiki|Template|Help|Category|Portal|Draft|Special|Media):/i.test(title) ? null : title;
-  } catch { return null; }
-};
 async function wikiQuery<T>(params: Record<string, string>): Promise<T> {
   const query = new URLSearchParams({ format: "json", formatversion: "2", origin: "*", ...params });
   const response = await fetch(`${API}?${query}`);
   if (!response.ok) throw new Error("Can't reach Wikipedia. Check your connection.");
   return response.json() as Promise<T>;
-}
-async function loadArticle(title: string): Promise<Article> {
-  const data = await wikiQuery<{ parse?: { title: string; text: string }; error?: { code: string } }>({ action: "parse", page: title, redirects: "1", prop: "text", disableeditsection: "1", disablelimitreport: "1", disabletoc: "1", maxage: "3600", smaxage: "3600" });
-  if (!data.parse) throw new Error(data.error?.code === "missingtitle" ? `Wikipedia has no article called “${title}”.` : "Wikipedia couldn't open that article.");
-  const body = new DOMParser().parseFromString(data.parse.text, "text/html").body.firstElementChild as HTMLElement;
-  const links = new Set<string>();
-  for (const link of body.querySelectorAll("a")) {
-    const href = link.getAttribute("href") ?? "";
-    if (href.startsWith("#")) continue;
-    const target = articleFromHref(href);
-    link.removeAttribute("title");
-    if (target) { link.dataset.article = target; links.add(target); }
-    else { link.removeAttribute("href"); link.removeAttribute("target"); }
-  }
-  for (const image of body.querySelectorAll("img")) { image.loading = "lazy"; image.decoding = "async"; }
-  return { title: data.parse.title, html: body.innerHTML, links: [...links] };
 }
 async function description(title: string) {
   const key = cleanTitle(title);
@@ -131,7 +106,6 @@ export function App() {
   const activePairSettingsKey = useRef(pairSettingsKey(settings));
   activePairSettingsKey.current = pairSettingsKey(settings);
   const articleHost = useRef<HTMLDivElement>(null);
-  const articleCache = useRef(new Map<string, Article>());
   const preparedPair = useRef<{ key: string; value: PreparedPair } | null>(null);
   const preparingPair = useRef<{ key: string; promise: Promise<PreparedPair> } | null>(null);
   const identityLoaded = useRef(false);
@@ -140,22 +114,56 @@ export function App() {
   const quitKeyAt = useRef(0);
   const pendingKeyAction = useRef<"new" | "replay">("new");
   const visibleObserver = useRef<IntersectionObserver | null>(null);
-  const palette = runTheme && runTheme in THEMES ? THEMES[runTheme as keyof typeof THEMES] : settings.followSystem ? THEMES[systemDark ? settings.darkTheme : settings.lightTheme] : settings.theme === "custom" ? settings.customTheme : THEMES[settings.theme];
+  const pageIsDark = settings.pageAppearance === "system" ? systemDark : settings.pageAppearance === "dark";
+  const activeThemeName = runTheme && runTheme in THEMES
+    ? runTheme
+    : settings.pageAppearance === "system"
+      ? (pageIsDark ? settings.darkTheme : settings.lightTheme)
+      : settings.theme === "custom"
+        ? "custom"
+        : isDarkColor(THEMES[settings.theme].bg) === pageIsDark
+          ? settings.theme
+          : (pageIsDark ? settings.darkTheme : settings.lightTheme);
+  const palette = activeThemeName === "custom" ? settings.customTheme : THEMES[activeThemeName as keyof typeof THEMES];
 
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--bg", palette.bg); root.style.setProperty("--alt", palette.alt); root.style.setProperty("--sub", palette.sub);
     root.style.setProperty("--text", palette.text); root.style.setProperty("--main", palette.main); root.style.setProperty("--error", palette.error);
     root.style.setProperty("--font-ui", `'${UI_FONTS[settings.font]}', monospace`); root.style.setProperty("--ui-size", `${settings.fontSize}px`);
-    root.style.setProperty("--article-font", ARTICLE_FONTS[settings.articleFont] === "sans-serif" ? "sans-serif" : `'${ARTICLE_FONTS[settings.articleFont]}', sans-serif`);
+    root.style.setProperty("--article-font", ARTICLE_FONTS[settings.articleFont]);
     root.style.setProperty("--article-size", `${settings.articleSize}px`); root.style.setProperty("--article-line", String(settings.articleLine));
     root.style.setProperty("--article-width", settings.articleWidth > 2000 ? "100%" : `${settings.articleWidth}px`);
-    root.dataset.scheme = isDarkColor(palette.bg) ? "dark" : "light";
+    const pageScheme = isDarkColor(palette.bg) ? "dark" : "light";
+    const articleScheme = settings.articleColors === "theme" ? pageScheme : settings.articleColors;
+    root.dataset.scheme = pageScheme;
     root.dataset.article = settings.articleColors; root.dataset.underline = settings.underline; root.dataset.images = settings.images;
     root.dataset.infobox = String(settings.infobox); root.dataset.navboxes = String(settings.navboxes); root.dataset.references = String(settings.references);
-    root.dataset.motion = String(settings.motion); root.dataset.articleScheme = settings.articleColors === "theme" ? root.dataset.scheme : settings.articleColors;
+    root.dataset.motion = String(settings.motion); root.dataset.articleScheme = articleScheme;
+    root.classList.toggle("skin-theme-clientpref-night", articleScheme === "dark");
+    root.classList.toggle("skin-theme-clientpref-day", articleScheme !== "dark");
   }, [palette, settings, systemDark]);
+  useEffect(() => {
+    const active = phase === "running" && page === "play" && !!article;
+    const body = document.body;
+    body.classList.toggle("mediawiki", active);
+    body.classList.toggle("ltr", active);
+    body.classList.toggle("sitedir-ltr", active);
+    body.classList.toggle("mw-hide-empty-elt", active);
+    body.classList.toggle("ns-0", active);
+    body.classList.toggle("skin-vector", active);
+    body.classList.toggle("skin-vector-2022", active);
+    body.classList.toggle("skin--responsive", active);
+  }, [phase, page, article]);
   useEffect(() => { const media = matchMedia("(prefers-color-scheme: dark)"); const changed = () => setSystemDark(media.matches); media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); }, []);
+  useEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (meta && !meta.content.includes("viewport-fit=cover")) meta.content = `${meta.content}, viewport-fit=cover`;
+    const viewport = window.visualViewport;
+    const updateTopInset = () => document.documentElement.style.setProperty("--visual-viewport-top", `${Math.max(0, viewport?.offsetTop ?? 0)}px`);
+    updateTopInset(); viewport?.addEventListener("resize", updateTopInset); viewport?.addEventListener("scroll", updateTopInset); window.addEventListener("resize", updateTopInset);
+    return () => { viewport?.removeEventListener("resize", updateTopInset); viewport?.removeEventListener("scroll", updateTopInset); window.removeEventListener("resize", updateTopInset); };
+  }, []);
   useEffect(() => { writeLocal(runs, settings); }, [runs, settings]);
   useEffect(() => {
     if (!cloud || identityLoaded.current) return;
@@ -192,14 +200,14 @@ export function App() {
       link.onclick = (event) => { event.preventDefault(); void move(link.dataset.article ?? ""); };
     }
     const ahead = article.links.slice(0, settings.prefetchLinks);
-    for (const title of ahead) if (!articleCache.current.has(title)) void loadArticle(title).then((item) => articleCache.current.set(item.title, item)).catch(() => {});
+    for (const title of ahead) prefetchArticle(title);
     if (settings.prefetchVisible && scrollRef.current) {
       visibleObserver.current?.disconnect();
       visibleObserver.current = new IntersectionObserver((entries, observer) => {
         for (const entry of entries) if (entry.isIntersecting) {
           const title = (entry.target as HTMLElement).dataset.article;
           observer.unobserve(entry.target);
-          if (title && !articleCache.current.has(title)) void loadArticle(title).then((item) => articleCache.current.set(item.title, item)).catch(() => {});
+          if (title) prefetchArticle(title);
         }
       }, { root: scrollRef.current });
       for (const link of articleHost.current.querySelectorAll("a[data-article]")) if (!ahead.includes((link as HTMLElement).dataset.article ?? "")) visibleObserver.current.observe(link);
@@ -207,16 +215,22 @@ export function App() {
     const onHover = (event: PointerEvent) => {
       if (!settings.prefetchHover || event.pointerType !== "mouse") return;
       const title = (event.target as HTMLElement).closest<HTMLElement>("a[data-article]")?.dataset.article;
-      if (title && !articleCache.current.has(title)) void loadArticle(title).then((item) => articleCache.current.set(item.title, item)).catch(() => {});
+      if (title) prefetchArticle(title);
     };
     articleHost.current.addEventListener("pointerover", onHover);
     return () => { visibleObserver.current?.disconnect(); articleHost.current?.removeEventListener("pointerover", onHover); };
   }, [article, pair.to]);
   useEffect(() => {
-    if (!pair.from || !pair.to) return;
-    if (phase === "running" || mode !== "zen") return;
-    Promise.all([description(pair.from), description(pair.to)]).then(([from, to]) => setDesc({ from, to })).catch(() => {});
-  }, [pair.from, pair.to, mode]);
+    setDesc({ from: "", to: "" });
+    if (!pair.from || !pair.to || !settings.descriptions) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      Promise.all([description(pair.from), description(pair.to)])
+        .then(([from, to]) => { if (active) setDesc({ from, to }); })
+        .catch(() => {});
+    }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [pair.from, pair.to, settings.descriptions]);
   useEffect(() => {
     if (page !== "play" || phase !== "idle" || pair.from) return;
     void deal();
@@ -273,9 +287,8 @@ export function App() {
       if (forSettings.banned.some((name) => cleanTitle(name) === cleanTitle(from) || cleanTitle(name) === cleanTitle(to))) continue;
       const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
       if (forSettings.avoidDirect && first.links.includes(last.title)) continue;
-      const bylines = forSettings.descriptions ? await Promise.all([description(first.title), description(last.title)]) : ["", ""];
-      articleCache.current.set(first.title, first); articleCache.current.set(last.title, last);
-      return { from: first.title, to: last.title, desc: { from: bylines[0], to: bylines[1] } };
+      if (forSettings.descriptions) void Promise.all([description(first.title), description(last.title)]).catch(() => {});
+      return { from: first.title, to: last.title };
     }
     throw new Error("Couldn't find a pair under these settings. Try another article pool or turn off one-click filtering.");
   }
@@ -299,7 +312,7 @@ export function App() {
       const next = await ready;
       if (activePairSettingsKey.current !== key) { setLoading(false); return; }
       preparedPair.current = null;
-      setPair({ from: next.from, to: next.to }); setDesc(next.desc);
+      setPair({ from: next.from, to: next.to });
       setLoading(false);
       void warmNextPair(settings).catch(() => {});
     } catch (error) {
@@ -311,9 +324,8 @@ export function App() {
     if (!pair.from || !pair.to || loading) return;
     setLoading(true);
     try {
-      const first = articleCache.current.get(pair.from) ?? await loadArticle(pair.from);
-      const last = articleCache.current.get(pair.to) ?? await loadArticle(pair.to);
-      articleCache.current.set(first.title, first); articleCache.current.set(last.title, last);
+      const first = await loadArticle(pair.from);
+      const last = await loadArticle(pair.to);
       if (first.title === last.title) throw new Error("Choose two different articles.");
       if (settings.randomTheme !== "off") {
         const available = Object.keys(THEMES).filter((name) => name !== runTheme && (settings.randomTheme === "any" || DARK_THEMES.has(name) === (settings.randomTheme === "dark")));
@@ -329,15 +341,12 @@ export function App() {
     if (settings.banned.some((name) => cleanTitle(name) === cleanTitle(title))) { setNotice(`${title} is on your banned list.`); return; }
     setLoading(true);
     try {
-      const next = articleCache.current.get(title) ?? await loadArticle(title);
-      articleCache.current.set(next.title, next);
+      const next = await loadArticle(title);
       if (settings.clickSound !== "off") playTone(settings.clickSound, settings.volume);
       const nextSteps = [...steps, { title: next.title, at: Date.now() - startedAt }]; setSteps(nextSteps); setArticle(next);
       if (next.title === pair.to) end("finished", Date.now() - startedAt, nextSteps);
       else if (settings.clickLimit && nextSteps.length - 1 >= settings.clickLimit) end("clicks", Date.now() - startedAt, nextSteps);
-      else {
-        for (const ahead of next.links.slice(0, settings.prefetchLinks)) if (!articleCache.current.has(ahead)) void loadArticle(ahead).then((item) => articleCache.current.set(item.title, item)).catch(() => {});
-      }
+      else for (const ahead of next.links.slice(0, settings.prefetchLinks)) prefetchArticle(ahead);
     } catch (error) { setNotice(error instanceof Error ? error.message : "Couldn't open that article."); }
     setLoading(false);
   }
@@ -350,11 +359,22 @@ export function App() {
     if (mode === "zen" && autoNext) { window.setTimeout(() => void deal(), 30); }
   }
   function update(key: keyof Settings, value: unknown) {
-    const next = { ...settings, [key]: value } as Settings; setSettings(next);
+    setSettings((current) => {
+      const extra: Partial<Settings> = {};
+      if (key === "pageAppearance" && value !== "system" && current.theme !== "custom") {
+        const wantDark = value === "dark";
+        if (DARK_THEMES.has(current.theme) !== wantDark) extra.theme = wantDark ? current.darkTheme : current.lightTheme;
+      } else if (key === "theme" && value !== "custom") {
+        if (DARK_THEMES.has(String(value))) extra.darkTheme = value as Settings["darkTheme"];
+        else extra.lightTheme = value as Settings["lightTheme"];
+      }
+      const next = { ...current, [key]: value, ...extra } as Settings;
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch((error) => setNotice(error instanceof Error ? error.message : "Settings sync failed.")), 650);
+      return next;
+    });
     if (["pool", "list", "listFor", "avoidDirect", "banned", "descriptions"].includes(key)) preparedPair.current = null;
     if (["pool", "list", "listFor", "avoidDirect", "banned"].includes(key)) setPair({ from: "", to: "" });
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch((error) => setNotice(error instanceof Error ? error.message : "Settings sync failed.")), 650);
   }
   const currentTime = phase === "running" ? Math.max(0, now - startedAt) : 0;
   const counts = useMemo(() => ({ total: runs.length, wins: runs.filter((run) => run.outcome === "finished").length }), [runs]);
@@ -368,7 +388,7 @@ export function App() {
         <button class="nav-button" aria-current={page === "play" ? "page" : undefined} onClick={() => setPage("play")}>play</button>
         <button class="nav-button" aria-current={page === "settings" ? "page" : undefined} onClick={() => setPage("settings")}>settings</button>
         <button class="nav-button" aria-current={page === "about" ? "page" : undefined} onClick={() => setPage("about")}>about</button>
-      <button class="nav-button zen-toggle" aria-pressed={mode === "zen"} onClick={() => setModeOverride(mode === "zen" ? "sprint" : "zen")}>zen</button>
+      <button class="nav-button zen-toggle" aria-pressed={mode === "zen"} onClick={() => setModeOverride(mode === "zen" ? "sprint" : "zen")}>zen mode</button>
       </nav>
       <button class="nav-button account-link" onClick={() => setPage("profile")}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</button>
     </header>}
@@ -377,11 +397,11 @@ export function App() {
       {settings.hudPosition === "top" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
       <div class="article-stage">
         {settings.contents && <aside class={`contents-sidebar ${activeContents ? "contents-open" : ""}`}><button class="contents-close" onClick={() => setActiveContents(false)}>close</button><nav aria-label="Article contents"><button onClick={() => scrollRef.current?.scrollTo({ top: 0 })}>top</button>{sections.map((section) => <button class={section.level === 3 ? "nested-section" : ""} onClick={() => articleHost.current?.querySelector(`#${CSS.escape(section.id)}`)?.scrollIntoView()}>{section.text}</button>)}</nav></aside>}
-        <div class="article-scroll" ref={scrollRef} aria-label="Article"><article class="wiki-page"><h1>{article.title}</h1><div class="wiki-body mw-content-ltr" lang="en" ref={articleHost}/><p class="article-credit">From Wikipedia, CC BY-SA 4.0.</p></article></div>
+        <div class="article-scroll" ref={scrollRef} aria-label="Article"><article class="wiki-page wiki-article"><main id="content" class="mw-body"><header class="mw-body-header vector-page-titlebar no-font-mode-scale"><h1 id="firstHeading" class="firstHeading mw-first-heading"><span class="mw-page-title-main">{article.title}</span></h1></header><div id="bodyContent" class="vector-body" aria-labelledby="firstHeading"><div id="mw-content-text" class="mw-body-content"><div class="wiki-body mw-content-ltr mw-parser-output" lang="en" dir="ltr" ref={articleHost}/></div></div></main><p class="article-credit">From Wikipedia, CC BY-SA 4.0.</p></article></div>
       </div>
       {settings.hudPosition === "bottom" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
     </div> : page === "play" ? <main class={`play-area ${zen ? "zen-area" : ""}`}>
-      {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen (z)">zen</button>}
+      {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
       {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks</p>}
       {phase === "done" && result && settings.optimalRoute && <OptimalRoute from={result.from} to={result.to}/>}
       <section class="pair-picker" aria-label="Choose articles">
@@ -389,12 +409,12 @@ export function App() {
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button></div>
       </section>
-      {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen"}</span></p>}
+      {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
     {page === "profile" && phase !== "running" && <main class="content-page"><h1>profile</h1><div class="account-panel"><div><strong>{auth.isSignedIn ? `Signed in as ${auth.displayName || "Google account"}` : "Using this browser"}</strong><p>{auth.isSignedIn ? "Your runs and settings sync across devices." : "Play without an account, or sign in to keep runs and settings across devices."}</p></div>{auth.isSignedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary"/>}</div><dl class="stats-list"><div><dt>runs</dt><dd>{counts.total}</dd></div><div><dt>reached target</dt><dd>{counts.wins}</dd></div></dl><div class="history-list"><h2>recent runs</h2>{runs.slice(0, 30).map((run) => <div class="history-row"><span>{run.from} → {run.to}</span><span>{run.outcome === "finished" ? `${formatTime(run.timeMs, settings.timerDecimals)}s` : run.outcome}</span><span>{run.steps.length - 1} clicks</span></div>)}</div>{runs.length > 0 && <button class="plain-button danger" onClick={() => { setRuns([]); void clearCloudRuns(); }}>clear run history</button>}</main>}
-    {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><button onClick={() => setPage("settings")}>{settings.theme} theme</button></footer>}
+    {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><button onClick={() => setPage("settings")}>{activeThemeName} theme</button></footer>}
   </div>;
 }
 

@@ -1,4 +1,4 @@
-import { THEMES, type Theme } from "../shared/themes";
+import { isDark, THEMES, type Theme } from "../shared/themes";
 
 export const UI_FONTS = {
   "roboto mono": "Roboto Mono",
@@ -12,7 +12,7 @@ export const UI_FONTS = {
   nunito: "Nunito",
   atkinson: "Atkinson Hyperlegible Next",
 } as const;
-export const ARTICLE_FONTS = { wikipedia: "sans-serif", ...UI_FONTS, "source serif": "Source Serif 4", georgia: "Georgia, serif" } as const;
+export const ARTICLE_FONTS = { wikipedia: "sans-serif", ...UI_FONTS, "source serif": "'Source Serif 4', serif", georgia: "Georgia, serif" } as const;
 
 export type Settings = {
   defaultMode: "sprint" | "zen"; newPairKey: "off" | "esc" | "tab"; confirmQuit: boolean; back: boolean; find: boolean;
@@ -21,10 +21,10 @@ export type Settings = {
   prefetchLinks: number; prefetchVisible: boolean; prefetchHover: boolean;
   hudPosition: "top" | "bottom"; timer: boolean; timerDecimals: number; clickCount: boolean; target: boolean;
   targetHint: boolean; trail: boolean; contents: boolean; highlightTarget: boolean;
-  articleColors: "theme" | "light" | "dark"; articleFont: keyof typeof ARTICLE_FONTS; articleSize: number; articleLine: number;
+  articleColors: "theme" | "light" | "dark"; articleFont: keyof typeof ARTICLE_FONTS; articleSize: number; articleLine: number; articleStyleVersion: number;
   articleWidth: number; underline: "off" | "hover" | "always"; images: "show" | "blur" | "hide";
   infobox: boolean; navboxes: boolean; references: boolean;
-  theme: keyof typeof THEMES | "custom"; customTheme: Theme; followSystem: boolean; lightTheme: keyof typeof THEMES;
+  theme: keyof typeof THEMES | "custom"; customTheme: Theme; pageAppearance: "light" | "dark" | "system"; lightTheme: keyof typeof THEMES;
   darkTheme: keyof typeof THEMES; randomTheme: "off" | "any" | "light" | "dark"; font: keyof typeof UI_FONTS;
   fontSize: number; motion: boolean; keyHints: boolean; descriptions: boolean;
   clickSound: "off" | "click" | "tick" | "pop" | "typewriter"; finishSound: boolean; volume: number; optimalRoute: boolean;
@@ -34,12 +34,12 @@ export const DEFAULTS: Settings = {
   defaultMode: "sprint", newPairKey: "esc", confirmQuit: true, back: true, find: true,
   timeLimit: 0, clickLimit: 0, banned: [],
   pool: "popular", list: "List of sovereign states", listFor: "both", avoidDirect: true,
-  prefetchLinks: 20, prefetchVisible: true, prefetchHover: true,
+  prefetchLinks: 8, prefetchVisible: true, prefetchHover: true,
   hudPosition: "top", timer: true, timerDecimals: 1, clickCount: true, target: true,
   targetHint: true, trail: false, contents: true, highlightTarget: false,
-  articleColors: "theme", articleFont: "wikipedia", articleSize: 16, articleLine: 1.6, articleWidth: 960,
+  articleColors: "theme", articleFont: "wikipedia", articleSize: 16, articleLine: 1.625, articleWidth: 912, articleStyleVersion: 4,
   underline: "hover", images: "show", infobox: true, navboxes: true, references: false,
-  theme: "lamplight", customTheme: { ...THEMES.lamplight }, followSystem: false, lightTheme: "newsprint", darkTheme: "lamplight",
+  theme: "lamplight", customTheme: { ...THEMES.lamplight }, pageAppearance: "dark", lightTheme: "newsprint", darkTheme: "lamplight",
   randomTheme: "off", font: "roboto mono", fontSize: 16, motion: true, keyHints: true, descriptions: true,
   clickSound: "off", finishSound: false, volume: 50, optimalRoute: false,
 };
@@ -52,11 +52,11 @@ const range = (key: keyof Settings, title: string, min: number, max: number, ste
 
 export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
   { name: "appearance", settings: [
-    { key: "theme", title: "theme", desc: "", kind: "theme", when: (s) => !s.followSystem },
-    { key: "customTheme", title: "custom theme", desc: "Choose your own colors.", kind: "colors", when: (s) => !s.followSystem && s.theme === "custom" },
-    toggle("followSystem", "follow system theme", "Switch between light and dark themes when your device does."),
-    choice("lightTheme", "light theme", "", Object.keys(THEMES).filter((name) => ["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.followSystem),
-    choice("darkTheme", "dark theme", "", Object.keys(THEMES).filter((name) => !["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.followSystem),
+    choice("pageAppearance", "page appearance", "Use a light or dark page, or follow your device setting.", [["light", "light"], ["dark", "dark"], ["system", "follow system"]]),
+    { key: "theme", title: "theme", desc: "", kind: "theme", when: (s) => s.pageAppearance !== "system" },
+    { key: "customTheme", title: "custom theme", desc: "Choose your own colors.", kind: "colors", when: (s) => s.pageAppearance !== "system" && s.theme === "custom" },
+    choice("lightTheme", "light theme", "", Object.keys(THEMES).filter((name) => ["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.pageAppearance === "system"),
+    choice("darkTheme", "dark theme", "", Object.keys(THEMES).filter((name) => !["newsprint", "blue link", "serika light", "gruvbox light", "catppuccin latte", "rose pine dawn", "solarized light", "bone", "matcha", "sakura"].includes(name)).map((name) => [name, name]), (s) => s.pageAppearance === "system"),
     choice("randomTheme", "random theme", "Choose a different theme for each run.", [["off", "off"], ["any", "any"], ["light", "light"], ["dark", "dark"]]),
     { key: "font", title: "font", desc: "", kind: "font" }, range("fontSize", "interface size", 12, 22, 1, "px"),
     toggle("motion", "animations", "Respect this setting along with the system reduced motion preference."),
@@ -80,7 +80,7 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
     toggle("avoidDirect", "skip one-click pairs", "Never deal a pair where the first article already links to the target."),
   ] },
   { name: "speed", settings: [
-    choice("prefetchLinks", "load ahead", "How many of an article's first links to download before you click. Turn this down on mobile data.", [[0, "off"], [10, "10"], [20, "20"], [40, "40"]]),
+    choice("prefetchLinks", "load ahead", "How many of an article's first links to download before you click. Turn this down on mobile data.", [[0, "off"], [4, "4"], [8, "8"], [16, "16"]]),
     toggle("prefetchVisible", "load links as they scroll in", "Download links that stay visible while you read."),
     toggle("prefetchHover", "load on hover", "Download a link when your cursor touches it."),
   ] },
@@ -96,10 +96,10 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
     toggle("highlightTarget", "highlight the target", "Mark any link that goes straight to the target."),
   ] },
   { name: "articles", settings: [
-    choice("articleColors", "article colors", "Match the theme or use Wikipedia's own colors.", [["theme", "match theme"], ["light", "Wikipedia light"], ["dark", "Wikipedia dark"]]),
+    choice("articleColors", "article appearance", "Follow the page appearance or choose a fixed article color mode.", [["theme", "follow page"], ["light", "light"], ["dark", "dark"]]),
     { key: "articleFont", title: "article font", desc: "Wikipedia uses a sans-serif font by default.", kind: "font" },
-    range("articleSize", "article text size", 12, 24, 1, "px"), range("articleLine", "line height", 1.2, 2, .1),
-    choice("articleWidth", "article width", "", [[720, "narrow"], [960, "normal"], [1280, "wide"], [9999, "full"]]),
+    range("articleSize", "article text size", 12, 24, 1, "px"), range("articleLine", "line height", 1.2, 2, .05),
+    choice("articleWidth", "article width", "", [[720, "narrow"], [912, "normal"], [1280, "wide"], [9999, "full"]]),
     choice("underline", "link underlines", "", [["off", "off"], ["hover", "on hover"], ["always", "always"]]),
     choice("images", "images", "Blurred images clear up when you hover them.", [["show", "show"], ["blur", "blur"], ["hide", "hide"]]),
     choice("infobox", "infoboxes", "The fact box at the top of most articles.", [[true, "show"], [false, "hide"]]),
@@ -114,9 +114,36 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
   { name: "results", settings: [toggle("optimalRoute", "six degrees of wikipedia", "Add a button on results to look up the shortest route. The lookup only runs when you ask for it.")] },
 ];
 
+const ARTICLE_STYLE_VERSION = 4;
+
+/**
+ * Version 2 shipped Wikipedia's light 14px text. Version 3 follows the article appearance again
+ * at Wikipedia's own 16px and line height. Version 4 narrows the default column to Wikipedia's
+ * own 912px. Anyone still on the older defaults is moved over once.
+ */
+function cleanArticleSettings(source: Partial<Settings>) {
+  const version = typeof source.articleStyleVersion === "number" ? source.articleStyleVersion : 1;
+  const colors = source.articleColors;
+  const articleColors = colors === "theme" || colors === "light" || colors === "dark" ? colors : DEFAULTS.articleColors;
+  const articleSize = typeof source.articleSize === "number" ? source.articleSize : DEFAULTS.articleSize;
+  const articleLine = typeof source.articleLine === "number" ? source.articleLine : DEFAULTS.articleLine;
+  const articleWidth = typeof source.articleWidth === "number" ? source.articleWidth : DEFAULTS.articleWidth;
+  const oldDefaults = version < ARTICLE_STYLE_VERSION && articleColors === "theme" && source.articleFont === "wikipedia";
+  return {
+    articleColors,
+    articleSize: oldDefaults && articleSize === 14 ? DEFAULTS.articleSize : articleSize,
+    articleLine: oldDefaults && articleLine === 1.6 ? DEFAULTS.articleLine : articleLine,
+    articleWidth: oldDefaults && articleWidth === 960 ? DEFAULTS.articleWidth : articleWidth,
+    articleStyleVersion: ARTICLE_STYLE_VERSION,
+  };
+}
+
 export function cleanSettings(value: unknown): Settings {
-  const source = typeof value === "object" && value !== null ? value as Partial<Settings> : {};
+  const source = typeof value === "object" && value !== null ? value as Partial<Settings> & { followSystem?: boolean } : {};
   const candidateTheme = source.customTheme && typeof source.customTheme === "object" ? source.customTheme as Settings["customTheme"] : DEFAULTS.customTheme;
   const customTheme = Object.fromEntries(Object.keys(DEFAULTS.customTheme).map((key) => [key, /^#[\da-f]{6}$/i.test(candidateTheme[key as keyof typeof candidateTheme]) ? candidateTheme[key as keyof typeof candidateTheme] : DEFAULTS.customTheme[key as keyof typeof DEFAULTS.customTheme]])) as Settings["customTheme"];
-  return { ...DEFAULTS, ...source, customTheme, banned: Array.isArray(source.banned) ? source.banned.filter((x): x is string => typeof x === "string").slice(0, 100) : [] };
+  const legacyTheme = source.theme === "custom" ? customTheme : source.theme && source.theme in THEMES ? THEMES[source.theme as keyof typeof THEMES] : THEMES[DEFAULTS.theme as keyof typeof THEMES];
+  const rawPageAppearance = source.pageAppearance ?? (source.followSystem ? "system" : isDark(legacyTheme) ? "dark" : "light");
+  const pageAppearance = rawPageAppearance === "light" || rawPageAppearance === "dark" || rawPageAppearance === "system" ? rawPageAppearance : DEFAULTS.pageAppearance;
+  return { ...DEFAULTS, ...source, ...cleanArticleSettings(source), pageAppearance, customTheme, banned: Array.isArray(source.banned) ? source.banned.filter((x): x is string => typeof x === "string").slice(0, 100) : [] };
 }
