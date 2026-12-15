@@ -72,6 +72,32 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
 .daily-line { margin: 0 0 18px 90px; color: var(--sub); font-size: 13px; }
 .result-actions { display: flex; gap: 6px; margin: -20px 0 34px 90px; }
 .result-actions .plain-button { padding-left: 0; }
+.route-lookup { display: flex; align-items: center; gap: 12px; margin: 0 0 34px 90px; color: var(--sub); font-size: 13px; }
+.route-lookup .plain-button { padding-left: 0; }
+.route-graph-wrap { margin: 0 0 26px 90px; }
+.route-summary { margin: 0 0 12px; color: var(--sub); }
+.route-summary strong { color: var(--text); font-weight: 400; }
+.route-scroll { overflow-x: auto; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); border-radius: 12px; background: var(--alt); }
+.route-canvas { position: relative; height: 220px; min-width: 620px; user-select: none; }
+.route-canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.route-edge { cursor: pointer; }
+.route-scroll.has-selection .route-edge-visible { opacity: .3 !important; }
+.route-scroll.has-selection .route-edge-visible.selected { opacity: 1 !important; }
+.route-lane-label { position: absolute; left: 10px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--sub); }
+.route-node { position: absolute; transform: translate(-50%, -50%); max-width: 150px; padding: 5px 11px; border-radius: 999px; background: var(--bg); border: 1px solid color-mix(in srgb, var(--text) 28%, transparent); color: var(--text); font-size: 12px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-node.shared { border-color: var(--main); color: var(--main); }
+.route-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; color: var(--sub); font-size: 12px; }
+.route-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.route-legend i { display: inline-block; width: 22px; border-top: 3px solid var(--text); }
+.route-legend i.sw-optimal { border-color: var(--main); }
+.route-legend i.sw-shortcut { border-top-style: dashed; border-color: var(--main); }
+.route-inspector { margin-top: 14px; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); border-radius: 12px; overflow: hidden; background: var(--alt); }
+.route-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent); color: var(--sub); font-size: 13px; }
+.route-inspector-body { position: relative; max-height: 340px; overflow: auto; }
+.route-inspector-loading { margin: 0; padding: 22px; color: var(--sub); }
+.route-inspector-page { padding: 18px 22px 26px; }
+.route-foot { margin: 10px 0 0; color: var(--sub); font-size: 12px; }
+.route-foot a { color: var(--sub); }
 .last-result strong { color: var(--text); font-weight: 400; }
 .last-result em { color: var(--main); font-style: normal; }
 .footer { display: flex; justify-content: space-between; align-items: center; padding: 14px 0 18px; color: var(--sub); font-size: 13px; }
@@ -136,6 +162,7 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
 .zen-area .last-result { width: 100%; margin: 0 0 4px; }
 .zen-area .daily-line { width: 100%; margin: 0 0 18px; }
 .zen-area .result-actions { width: 100%; margin: 0 0 24px; }
+.zen-area .route-graph-wrap, .zen-area .route-lookup { width: 100%; margin: 0 0 24px; }
 .zen-area .key-hints { margin: 16px 0 0; width: 100%; justify-content: flex-start; }
 .zen-label { position: fixed; z-index: 2; top: calc(12px + var(--top-inset, 0px)); left: 50%; padding: 5px 12px; transform: translateX(-50%); border: 0; background: transparent; color: var(--main); }
 @media (max-width: 680px) {
@@ -153,7 +180,7 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
   .pair-actions { margin-left: 52px; }
   .key-hints { flex-wrap: wrap; gap: 10px 17px; }
   .last-result { margin-left: 52px; font-size: 13px; }
-  .daily-line, .result-actions { margin-left: 52px; }
+  .daily-line, .result-actions, .route-graph-wrap, .route-lookup { margin-left: 52px; }
   .setting-row { grid-template-columns: 1fr; gap: 10px; }
   .account-panel { align-items: flex-start; flex-direction: column; }
   .run-bar { gap: 10px; padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px)); }

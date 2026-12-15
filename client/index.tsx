@@ -6,7 +6,7 @@ import { THEMES } from "../shared/themes";
 import { styles } from "./style";
 import { ARTICLE_FONTS, DEFAULTS, UI_FONTS, cleanSettings, type Settings } from "./settings-data";
 import { SettingsView } from "./settings-view";
-import { cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
+import { cachedArticle, cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
 
 const client = createClient<typeof app>();
 type Page = "play" | "settings" | "about" | "profile";
@@ -516,7 +516,7 @@ export function App() {
       {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks{result.daily ? " · daily" : ""}</p>}
       {phase === "done" && result && <div class="result-actions"><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button></div>}
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}</p>}
-      {phase === "done" && result && settings.optimalRoute && <OptimalRoute from={result.from} to={result.to}/>}
+      {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result}/>}
       <section class="pair-picker" aria-label="Choose articles">
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
@@ -542,20 +542,105 @@ function runBar(settings: Settings, pair: { from: string; to: string }, steps: S
   </header>;
 }
 
-function OptimalRoute({ from, to }: { from: string; to: string }) {
+type RouteEdge = { from: string; to: string; kind: "yours" | "shortcut" | "optimal"; saves?: number; fromIndex?: number; toIndex?: number };
+
+function RouteGraph({ result }: { result: Run }) {
   const [status, setStatus] = useState<"idle" | "loading" | "failed" | "done">("idle");
-  const [routes, setRoutes] = useState<{ clicks: number; paths: string[][]; total: number } | null>(null);
+  const [optimal, setOptimal] = useState<string[] | null>(null);
+  const [optimalTotal, setOptimalTotal] = useState(0);
+  const [shortcuts, setShortcuts] = useState<RouteEdge[]>([]);
+  const [selected, setSelected] = useState<RouteEdge | null>(null);
+  const [inspectorState, setInspectorState] = useState<"idle" | "loading" | "done" | "failed">("idle");
+  const inspectorBodyRef = useRef<HTMLDivElement>(null);
+  const inspectorScrollRef = useRef<HTMLDivElement>(null);
+  const yourTitles = result.steps.map((step) => step.title);
+  const yourClicks = yourTitles.length - 1;
+
   async function lookup() {
     setStatus("loading");
     try {
-      const response = await fetch("https://api.sixdegreesofwikipedia.com/paths", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: from, target: to }) });
+      const response = await fetch("https://api.sixdegreesofwikipedia.com/paths", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: yourTitles[0], target: yourTitles[yourTitles.length - 1] }) });
       if (!response.ok) throw new Error("lookup failed");
       const data = await response.json() as { paths: number[][]; pages: Record<string, { title: string }> };
-      const paths = data.paths.slice(0, 5).map((path) => path.map((id) => data.pages[id]?.title ?? ""));
-      setRoutes({ clicks: Math.max(0, (paths[0]?.length ?? 1) - 1), total: data.paths.length, paths }); setStatus("done");
+      const paths = data.paths.map((path) => path.map((id) => data.pages[id]?.title ?? ""));
+      setOptimal(paths[0] ?? null);
+      setOptimalTotal(data.paths.length);
+      setStatus("done");
+      try {
+        const found: RouteEdge[] = [];
+        for (let i = 0; i < yourTitles.length - 1; i++) {
+          const article = cachedArticle(yourTitles[i]) ?? await loadArticle(yourTitles[i]);
+          for (let j = i + 2; j < yourTitles.length; j++) {
+            if (article.links.includes(yourTitles[j])) found.push({ from: yourTitles[i], to: yourTitles[j], kind: "shortcut", saves: j - i - 1, fromIndex: i, toIndex: j });
+          }
+        }
+        setShortcuts(found);
+      } catch { /* shortcuts are best-effort on top of the optimal path */ }
     } catch { setStatus("failed"); }
   }
-  if (status === "idle" || status === "loading" || status === "failed") return <div class="route-lookup"><button class="plain-button" disabled={status === "loading"} onClick={() => void lookup()}>{status === "loading" ? "finding shortest routes…" : status === "failed" ? "try again" : "view the shortest route"}</button>{status === "failed" && <span>Six Degrees of Wikipedia didn’t answer.</span>}</div>;
-  return <section class="route-results" aria-label="Shortest routes"><p>shortest is <strong>{routes?.clicks} {routes?.clicks === 1 ? "click" : "clicks"}</strong>, with {routes?.total.toLocaleString()} {routes?.total === 1 ? "route" : "routes"}</p>{routes?.paths.map((path) => <p>{path.join(" → ")}</p>)}<a href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(from)}&target=${encodeURIComponent(to)}`} target="_blank" rel="noreferrer">see them all on Six Degrees of Wikipedia</a></section>;
+
+  useEffect(() => {
+    if (!selected) { setInspectorState("idle"); return; }
+    let active = true;
+    setInspectorState("loading");
+    void (async () => {
+      try {
+        const article = cachedArticle(selected.from) ?? await loadArticle(selected.from);
+        if (!active || !inspectorBodyRef.current) return;
+        inspectorBodyRef.current.innerHTML = article.html;
+        const link = inspectorBodyRef.current.querySelector<HTMLElement>(`a[data-article="${CSS.escape(selected.to)}"]`);
+        if (link) {
+          link.dataset.target = "true";
+          const scroller = inspectorScrollRef.current;
+          if (scroller) scroller.scrollTo({ top: Math.max(0, link.offsetTop - scroller.clientHeight / 2), behavior: "smooth" });
+        }
+        setInspectorState("done");
+      } catch { if (active) setInspectorState("failed"); }
+    })();
+    return () => { active = false; };
+  }, [selected]);
+
+  if (status === "idle" || status === "loading" || status === "failed") return <div class="route-lookup"><button class="plain-button" disabled={status === "loading"} onClick={() => void lookup()}>{status === "loading" ? "finding shortest routes…" : status === "failed" ? "try again" : "compare with the shortest route"}</button>{status === "failed" && <span>Six Degrees of Wikipedia didn’t answer.</span>}</div>;
+
+  const cols = Math.max(yourTitles.length, optimal?.length ?? 0, 1);
+  const xFor = (index: number) => ((index + 0.5) / cols) * 1000;
+  const yYour = 78, yOpt = 172;
+  const optClicks = optimal ? optimal.length - 1 : 0;
+  const diff = yourClicks - optClicks;
+  const shared = new Set(yourTitles.filter((title) => optimal?.includes(title)));
+  const renderEdge = (edge: RouteEdge, path: string, key: string) => {
+    const isSelected = selected?.from === edge.from && selected?.to === edge.to && selected?.kind === edge.kind;
+    return <g key={key} class="route-edge" onClick={() => setSelected(edge)}>
+      <title>{edge.from} → {edge.to}</title>
+      <path d={path} fill="none" vectorEffect="non-scaling-stroke" class={`route-edge-visible${isSelected ? " selected" : ""}`} style={{ stroke: edge.kind === "yours" ? "var(--text)" : "var(--main)", strokeWidth: isSelected ? 4 : 2.5, strokeDasharray: edge.kind === "shortcut" ? "7 6" : undefined, opacity: edge.kind === "yours" ? .8 : 1 }} />
+      <path d={path} fill="none" vectorEffect="non-scaling-stroke" class="route-edge-hit" style={{ stroke: "transparent", strokeWidth: 16 }} />
+    </g>;
+  };
+  return <section class="route-graph-wrap" aria-label="Your route compared with the shortest route">
+    <p class="route-summary">optimal was <strong>{optClicks} {optClicks === 1 ? "click" : "clicks"}</strong> · you took {yourClicks} {yourClicks === 1 ? "click" : "clicks"}{diff > 0 ? ` · ${diff} extra` : diff < 0 ? " · you beat the known best" : " · you matched the optimal route"}{shortcuts.length ? ` · ${shortcuts.length} ${shortcuts.length === 1 ? "shortcut" : "shortcuts"} missed` : ""}</p>
+    <div class={`route-scroll${selected ? " has-selection" : ""}`}>
+      <div class="route-canvas" style={{ width: `${Math.max(100, cols * 15)}%` }}>
+        <svg viewBox="0 0 1000 220" preserveAspectRatio="none" aria-hidden="true">
+          {yourTitles.slice(0, -1).map((from, i) => renderEdge({ from, to: yourTitles[i + 1], kind: "yours" }, `M ${xFor(i)} ${yYour} L ${xFor(i + 1)} ${yYour}`, `yours-${i}`))}
+          {(optimal ?? []).slice(0, -1).map((from, i) => renderEdge({ from, to: optimal[i + 1], kind: "optimal" }, `M ${xFor(i)} ${yOpt} L ${xFor(i + 1)} ${yOpt}`, `optimal-${i}`))}
+          {shortcuts.map((edge) => renderEdge(edge, `M ${xFor(edge.fromIndex ?? 0)} ${yYour} Q ${(xFor(edge.fromIndex ?? 0) + xFor(edge.toIndex ?? 0)) / 2} ${yYour - 56} ${xFor(edge.toIndex ?? 0)} ${yYour}`, `shortcut-${edge.fromIndex}-${edge.toIndex}`))}
+        </svg>
+        <span class="route-lane-label" style={{ top: "8px" }}>your route</span>
+        <span class="route-lane-label" style={{ top: `${yOpt - 34}px` }}>optimal route</span>
+        {yourTitles.map((title, i) => <span key={`yn-${i}`} class={`route-node${shared.has(title) ? " shared" : ""}`} style={{ left: `${((i + 0.5) / cols) * 100}%`, top: `${yYour}px` }} title={title}>{title}</span>)}
+        {(optimal ?? []).map((title, i) => <span key={`on-${i}`} class={`route-node${shared.has(title) ? " shared" : ""}`} style={{ left: `${((i + 0.5) / cols) * 100}%`, top: `${yOpt}px` }} title={title}>{title}</span>)}
+      </div>
+    </div>
+    <div class="route-legend"><span><i class="sw-yours" />your route</span><span><i class="sw-optimal" />optimal route</span>{shortcuts.length > 0 && <span><i class="sw-shortcut" />shortcut you missed</span>}<span>click any line to see its link</span></div>
+    {selected ? <div class="route-inspector">
+      <div class="route-inspector-head"><span>{selected.from} → {selected.to}{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${selected.saves}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}</span><button class="plain-button" onClick={() => setSelected(null)}>close</button></div>
+      <div class="route-inspector-body" ref={inspectorScrollRef} onClickCapture={(event) => event.preventDefault()}>
+        {inspectorState === "loading" && <p class="route-inspector-loading">opening {selected.from}…</p>}
+        {inspectorState === "failed" && <p class="route-inspector-loading">Couldn’t open {selected.from}.</p>}
+        <div class="wiki-page route-inspector-page"><div class="wiki-body" ref={inspectorBodyRef} /></div>
+      </div>
+    </div> : null}
+    <p class="route-foot">{optimalTotal.toLocaleString()} {optimalTotal === 1 ? "shortest route" : "shortest routes"} known · <a href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(yourTitles[0])}&target=${encodeURIComponent(yourTitles[yourTitles.length - 1])}`} target="_blank" rel="noreferrer">see them all on Six Degrees of Wikipedia</a></p>
+  </section>;
 }
 
