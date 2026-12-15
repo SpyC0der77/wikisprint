@@ -93,6 +93,7 @@ export function App() {
   const [desc, setDesc] = useState({ from: "", to: "" });
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
+  const [noticeLeaving, setNoticeLeaving] = useState(false);
   const [startedAt, setStartedAt] = useState(0);
   const [steps, setSteps] = useState<Step[]>([]);
   const [result, setResult] = useState<Run | null>(null);
@@ -165,6 +166,13 @@ export function App() {
     return () => { viewport?.removeEventListener("resize", updateTopInset); viewport?.removeEventListener("scroll", updateTopInset); window.removeEventListener("resize", updateTopInset); };
   }, []);
   useEffect(() => { writeLocal(runs, settings); }, [runs, settings]);
+  useEffect(() => {
+    if (!notice) return;
+    setNoticeLeaving(false);
+    const leave = window.setTimeout(() => setNoticeLeaving(true), 4200);
+    const clear = window.setTimeout(() => setNotice(""), 4500);
+    return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
+  }, [notice]);
   useEffect(() => {
     if (!cloud || identityLoaded.current) return;
     identityLoaded.current = true;
@@ -392,7 +400,7 @@ export function App() {
       </nav>
       <button class="nav-button account-link" onClick={() => setPage("profile")}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</button>
     </header>}
-    {notice && <p class="notice" role="status">{notice}</p>}
+    {notice && <div class={`toast${noticeLeaving ? " toast-leaving" : ""}`} role="status" aria-live="polite"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg><span>{notice}</span></div>}
     {phase === "running" && page === "play" && article ? <div class="run-screen">
       {settings.hudPosition === "top" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
       <div class="article-stage">
