@@ -13,7 +13,7 @@ type Page = "play" | "settings" | "about" | "profile";
 type Mode = "sprint" | "zen";
 type Outcome = "finished" | "quit" | "time" | "clicks";
 type Step = { title: string; at: number };
-type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[] };
+type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string };
 type PreparedPair = { from: string; to: string };
 const KEY = "wikisprint.lakebed.v1";
 const API = "https://en.wikipedia.org/w/api.php";
@@ -42,6 +42,60 @@ const readLocal = (): { runs: Run[]; settings: Settings } => {
 };
 const writeLocal = (runs: Run[], settings: Settings) => { try { localStorage.setItem(KEY, JSON.stringify({ runs: runs.slice(0, 500), settings })); } catch {} };
 const formatTime = (ms: number, decimals = 1) => (ms / 1000).toFixed(decimals);
+const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
+function dailyStreaks(runs: Run[]) {
+  const days = [...new Set(runs.filter((run) => run.daily && run.outcome === "finished").map((run) => run.daily as string))].sort();
+  let best = 0, current = 0, last = "";
+  for (const day of days) {
+    const prev = new Date(`${last}T00:00:00Z`);
+    prev.setUTCDate(prev.getUTCDate() + 1);
+    current = last && dayKey(prev) === day ? current + 1 : 1;
+    best = Math.max(best, current);
+    last = day;
+  }
+  const alive = days.includes(dayKey()) || days.includes(dayKey(new Date(Date.now() - 86400000)));
+  return { streak: alive ? current : 0, best };
+}
+function seededRandom(seedText: string) {
+  let state = 2166136261;
+  for (let i = 0; i < seedText.length; i++) { state ^= seedText.charCodeAt(i); state = Math.imul(state, 16777619); }
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+type DailyPair = { date: string; from: string; to: string };
+let dailyCache: { date: string; promise: Promise<DailyPair> } | null = null;
+function dailyPairFor(date: string): Promise<DailyPair> {
+  if (dailyCache?.date !== date) {
+    dailyCache = { date, promise: prepareDailyPair(date) };
+    dailyCache.promise.catch(() => { if (dailyCache?.date === date) dailyCache = null; });
+  }
+  return dailyCache.promise;
+}
+async function prepareDailyPair(date: string): Promise<DailyPair> {
+  const pool = popular as string[];
+  const random = seededRandom(`wikisprint-daily:${date}`);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const from = pool[Math.floor(random() * pool.length)];
+    let to = pool[Math.floor(random() * pool.length)];
+    while (to === from) to = pool[Math.floor(random() * pool.length)];
+    const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
+    if (first.title === last.title || first.links.includes(last.title)) continue;
+    return { date, from: first.title, to: last.title };
+  }
+  throw new Error("Today's daily pair couldn't be prepared.");
+}
+function pairFromUrl() {
+  try {
+    const params = new URLSearchParams(location.search);
+    const from = (params.get("from") ?? "").trim(), to = (params.get("to") ?? "").trim();
+    if (from && to && cleanTitle(from) !== cleanTitle(to)) return { from, to };
+  } catch {}
+  return { from: "", to: "" };
+}
 function readList(html: string) {
   const body = new DOMParser().parseFromString(html, "text/html").body;
   const pickRows = (selector: string) => {
@@ -87,7 +141,8 @@ export function App() {
   const [runs, setRuns] = useState<Run[]>(saved.current.runs);
   const [modeOverride, setModeOverride] = useState<Mode | null>(null);
   const mode = modeOverride ?? settings.defaultMode;
-  const [pair, setPair] = useState({ from: "", to: "" });
+  const [pair, setPair] = useState(pairFromUrl);
+  const [dailyPair, setDailyPair] = useState<DailyPair | null>(null);
   const [phase, setPhase] = useState<"idle" | "running" | "done">("idle");
   const [article, setArticle] = useState<Article | null>(null);
   const [desc, setDesc] = useState({ from: "", to: "" });
@@ -166,6 +221,7 @@ export function App() {
     return () => { viewport?.removeEventListener("resize", updateTopInset); viewport?.removeEventListener("scroll", updateTopInset); window.removeEventListener("resize", updateTopInset); };
   }, []);
   useEffect(() => { writeLocal(runs, settings); }, [runs, settings]);
+  useEffect(() => { void dailyPairFor(dayKey()).then((daily) => setDailyPair(daily)).catch(() => {}); }, []);
   useEffect(() => {
     if (!notice) return;
     setNoticeLeaving(false);
@@ -328,6 +384,25 @@ export function App() {
       setLoading(false);
     }
   }
+  async function dealDaily() {
+    setNotice(""); setResult(null); setPhase("idle"); setArticle(null);
+    try {
+      const daily = dailyPair?.date === dayKey() ? dailyPair : await dailyPairFor(dayKey());
+      setDailyPair(daily);
+      setPair({ from: daily.from, to: daily.to });
+    } catch { setNotice("Today's daily pair couldn't be prepared. Try again in a bit."); }
+  }
+  function challengeUrl(from = pair.from, to = pair.to) {
+    const url = new URL(location.href);
+    url.search = "";
+    url.searchParams.set("from", from);
+    url.searchParams.set("to", to);
+    return url.href;
+  }
+  async function copyText(text: string, message: string) {
+    try { await navigator.clipboard.writeText(text); setNotice(message); }
+    catch { setNotice(text); }
+  }
   async function start() {
     if (!pair.from || !pair.to || loading) return;
     setLoading(true);
@@ -360,7 +435,7 @@ export function App() {
   }
   function end(outcome: Outcome, timeMs = Date.now() - startedAt, finalSteps = steps, autoNext = true) {
     if (phase !== "running") return;
-    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps };
+    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps, ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
     const nextRuns = [run, ...runs].slice(0, 500); setRuns(nextRuns); setResult(run); setPhase("done"); setArticle(null); setNotice(""); document.documentElement.classList.remove("in-run");
     void saveRun(run.id, run.startedAt, JSON.stringify(run)).catch((error) => setNotice(error instanceof Error ? error.message : "Run saved here, but cloud sync failed."));
     if (outcome === "finished" && settings.finishSound) playTone("finish", settings.volume);
@@ -385,7 +460,35 @@ export function App() {
     if (["pool", "list", "listFor", "avoidDirect", "banned"].includes(key)) setPair({ from: "", to: "" });
   }
   const currentTime = phase === "running" ? Math.max(0, now - startedAt) : 0;
-  const counts = useMemo(() => ({ total: runs.length, wins: runs.filter((run) => run.outcome === "finished").length }), [runs]);
+  const stats = useMemo(() => {
+    const finished = runs.filter((run) => run.outcome === "finished");
+    const recentTimes = finished.slice(0, 10).map((run) => run.timeMs).sort((a, b) => a - b);
+    const bestByPair = new Map<string, number>();
+    const pairCounts = new Map<string, number>();
+    for (const run of finished) {
+      const key = `${run.from}→${run.to}`;
+      pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+      bestByPair.set(key, Math.min(bestByPair.get(key) ?? Infinity, run.timeMs));
+    }
+    for (const [key, count] of pairCounts) if (count < 2) bestByPair.delete(key);
+    const byMode = (value: Mode) => {
+      const list = runs.filter((run) => run.mode === value);
+      const wins = list.filter((run) => run.outcome === "finished").length;
+      return { total: list.length, percent: list.length ? Math.round((wins / list.length) * 100) : 0 };
+    };
+    return {
+      total: runs.length,
+      wins: finished.length,
+      winRate: runs.length ? Math.round((finished.length / runs.length) * 100) : 0,
+      bestTime: finished.length ? Math.min(...finished.map((run) => run.timeMs)) : null,
+      recentMedian: recentTimes.length ? recentTimes[Math.floor(recentTimes.length / 2)] : null,
+      bestClicks: finished.length ? Math.min(...finished.map((run) => run.steps.length - 1)) : null,
+      ...dailyStreaks(runs),
+      bestByPair,
+      sprint: byMode("sprint"),
+      zen: byMode("zen"),
+    };
+  }, [runs]);
   if (auth.isLoading) return <main class="loading-state">wikisprint</main>;
   const zen = page === "play" && mode === "zen" && phase !== "running";
   return <div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
@@ -410,18 +513,20 @@ export function App() {
       {settings.hudPosition === "bottom" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
     </div> : page === "play" ? <main class={`play-area ${zen ? "zen-area" : ""}`}>
       {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
-      {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks</p>}
+      {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks{result.daily ? " · daily" : ""}</p>}
+      {phase === "done" && result && <div class="result-actions"><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button></div>}
+      {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}</p>}
       {phase === "done" && result && settings.optimalRoute && <OptimalRoute from={result.from} to={result.to}/>}
       <section class="pair-picker" aria-label="Choose articles">
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
-        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button></div>
+        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><button class="plain-button" disabled={!pair.from || !pair.to} onClick={() => void copyText(challengeUrl(), "Challenge link copied.")}>copy link</button></div>
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
-    {page === "profile" && phase !== "running" && <main class="content-page"><h1>profile</h1><div class="account-panel"><div><strong>{auth.isSignedIn ? `Signed in as ${auth.displayName || "Google account"}` : "Using this browser"}</strong><p>{auth.isSignedIn ? "Your runs and settings sync across devices." : "Play without an account, or sign in to keep runs and settings across devices."}</p></div>{auth.isSignedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary"/>}</div><dl class="stats-list"><div><dt>runs</dt><dd>{counts.total}</dd></div><div><dt>reached target</dt><dd>{counts.wins}</dd></div></dl><div class="history-list"><h2>recent runs</h2>{runs.slice(0, 30).map((run) => <div class="history-row"><span>{run.from} → {run.to}</span><span>{run.outcome === "finished" ? `${formatTime(run.timeMs, settings.timerDecimals)}s` : run.outcome}</span><span>{run.steps.length - 1} clicks</span></div>)}</div>{runs.length > 0 && <button class="plain-button danger" onClick={() => { setRuns([]); void clearCloudRuns(); }}>clear run history</button>}</main>}
+    {page === "profile" && phase !== "running" && <main class="content-page"><h1>profile</h1><div class="account-panel"><div><strong>{auth.isSignedIn ? `Signed in as ${auth.displayName || "Google account"}` : "Using this browser"}</strong><p>{auth.isSignedIn ? "Your runs and settings sync across devices." : "Play without an account, or sign in to keep runs and settings across devices."}</p></div>{auth.isSignedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary"/>}</div><dl class="stats-list"><div><dt>runs</dt><dd>{stats.total}</dd></div><div><dt>reached target</dt><dd>{stats.wins}</dd></div><div><dt>win rate</dt><dd>{stats.winRate}%</dd></div><div><dt>best time</dt><dd>{stats.bestTime === null ? "—" : `${formatTime(stats.bestTime, settings.timerDecimals)}s`}</dd></div><div><dt>recent median</dt><dd>{stats.recentMedian === null ? "—" : `${formatTime(stats.recentMedian, settings.timerDecimals)}s`}</dd></div><div><dt>fewest clicks</dt><dd>{stats.bestClicks ?? "—"}</dd></div><div><dt>daily streak</dt><dd>{stats.streak}</dd></div><div><dt>best streak</dt><dd>{stats.best}</dd></div></dl><div class="mode-stats"><p>sprint · {stats.sprint.total} runs · {stats.sprint.percent}% reached</p><p>zen · {stats.zen.total} runs · {stats.zen.percent}% reached</p></div><div class="history-list"><h2>recent runs</h2>{runs.slice(0, 30).map((run) => <div class="history-row"><span>{run.from} → {run.to}</span><span>{run.outcome === "finished" ? `${formatTime(run.timeMs, settings.timerDecimals)}s` : run.outcome}{run.outcome === "finished" && stats.bestByPair.get(`${run.from}→${run.to}`) === run.timeMs && <span class="pb-badge">PB</span>}</span><span>{run.steps.length - 1} clicks</span></div>)}</div>{runs.length > 0 && <button class="plain-button danger" onClick={() => { setRuns([]); void clearCloudRuns(); }}>clear run history</button>}</main>}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><button onClick={() => setPage("settings")}>{activeThemeName} theme</button></footer>}
   </div>;
 }
