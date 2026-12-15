@@ -230,6 +230,10 @@ html[data-article="light"] .wiki-page { --w-bg:#fff; --w-text:#202122; --w-sub:#
 html[data-article="dark"] .wiki-page { --w-bg:#101418; --w-text:#eaecf0; --w-sub:#a2a9b1; --w-link:#88a3e8; }
 html[data-article="theme"][data-article-scheme="light"] .article-scroll,html[data-article="light"] .article-scroll { background:#fff; }
 html[data-article="theme"][data-article-scheme="dark"] .article-scroll,html[data-article="dark"] .article-scroll { background:#101418; }
+html[data-article="page"][data-article-scheme="light"] .wiki-page { --w-text:#202122; --w-sub:#54595d; --w-link:#36c; }
+html[data-article="page"][data-article-scheme="dark"] .wiki-page { --w-text:#eaecf0; --w-sub:#a2a9b1; --w-link:#88a3e8; }
+html[data-article="page"] .wiki-page { --w-bg:var(--bg); }
+html[data-article="page"] .article-scroll { background:var(--bg); }
 .wiki-body a[data-article] { color:var(--w-link,var(--main)); }
 html[data-underline="always"] .wiki-body a[data-article] { text-decoration:underline; }
 html[data-underline="hover"] .wiki-body a[data-article]:hover { text-decoration:underline; }

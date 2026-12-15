@@ -135,7 +135,7 @@ export function App() {
     root.style.setProperty("--article-size", `${settings.articleSize}px`); root.style.setProperty("--article-line", String(settings.articleLine));
     root.style.setProperty("--article-width", settings.articleWidth > 2000 ? "100%" : `${settings.articleWidth}px`);
     const pageScheme = isDarkColor(palette.bg) ? "dark" : "light";
-    const articleScheme = settings.articleColors === "theme" ? pageScheme : settings.articleColors;
+    const articleScheme = settings.articleColors === "light" || settings.articleColors === "dark" ? settings.articleColors : pageScheme;
     root.dataset.scheme = pageScheme;
     root.dataset.article = settings.articleColors; root.dataset.underline = settings.underline; root.dataset.images = settings.images;
     root.dataset.infobox = String(settings.infobox); root.dataset.navboxes = String(settings.navboxes); root.dataset.references = String(settings.references);

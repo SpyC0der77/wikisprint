@@ -21,7 +21,7 @@ export type Settings = {
   prefetchLinks: number; prefetchVisible: boolean; prefetchHover: boolean;
   hudPosition: "top" | "bottom"; timer: boolean; timerDecimals: number; clickCount: boolean; target: boolean;
   targetHint: boolean; trail: boolean; contents: boolean; highlightTarget: boolean;
-  articleColors: "theme" | "light" | "dark"; articleFont: keyof typeof ARTICLE_FONTS; articleSize: number; articleLine: number; articleStyleVersion: number;
+  articleColors: "theme" | "page" | "light" | "dark"; articleFont: keyof typeof ARTICLE_FONTS; articleSize: number; articleLine: number; articleStyleVersion: number;
   articleWidth: number; underline: "off" | "hover" | "always"; images: "show" | "blur" | "hide";
   infobox: boolean; navboxes: boolean; references: boolean;
   theme: keyof typeof THEMES | "custom"; customTheme: Theme; pageAppearance: "light" | "dark" | "system"; lightTheme: keyof typeof THEMES;
@@ -96,7 +96,7 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
     toggle("highlightTarget", "highlight the target", "Mark any link that goes straight to the target."),
   ] },
   { name: "articles", settings: [
-    choice("articleColors", "article appearance", "Follow the page appearance or choose a fixed article color mode.", [["theme", "follow page"], ["light", "light"], ["dark", "dark"]]),
+    choice("articleColors", "article appearance", "Follow the page appearance, match the page background, or choose a fixed article color mode.", [["theme", "follow page"], ["page", "match page background"], ["light", "light"], ["dark", "dark"]]),
     { key: "articleFont", title: "article font", desc: "Wikipedia uses a sans-serif font by default.", kind: "font" },
     range("articleSize", "article text size", 12, 24, 1, "px"), range("articleLine", "line height", 1.2, 2, .05),
     choice("articleWidth", "article width", "", [[720, "narrow"], [912, "normal"], [1280, "wide"], [9999, "full"]]),
@@ -124,7 +124,7 @@ const ARTICLE_STYLE_VERSION = 4;
 function cleanArticleSettings(source: Partial<Settings>) {
   const version = typeof source.articleStyleVersion === "number" ? source.articleStyleVersion : 1;
   const colors = source.articleColors;
-  const articleColors = colors === "theme" || colors === "light" || colors === "dark" ? colors : DEFAULTS.articleColors;
+  const articleColors = colors === "theme" || colors === "page" || colors === "light" || colors === "dark" ? colors : DEFAULTS.articleColors;
   const articleSize = typeof source.articleSize === "number" ? source.articleSize : DEFAULTS.articleSize;
   const articleLine = typeof source.articleLine === "number" ? source.articleLine : DEFAULTS.articleLine;
   const articleWidth = typeof source.articleWidth === "number" ? source.articleWidth : DEFAULTS.articleWidth;
