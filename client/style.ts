@@ -121,6 +121,7 @@ kbd { padding: 1px 5px; border-radius: 3px; background: var(--sub); color: var(-
 .mode-stats { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: -14px 0 30px; color: var(--sub); font-size: 13px; }
 .mode-stats p { margin: 0; }
 .pb-badge { margin-left: 8px; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--main) 55%, transparent); border-radius: 999px; color: var(--main); font-size: 11px; }
+.pb-badge.legacy { border-style: dashed; border-color: color-mix(in srgb, var(--sub) 60%, transparent); color: var(--sub); }
 .stats-list div { min-width: 100px; }
 .stats-list dt { color: var(--sub); font-size: 13px; }
 .stats-list dd { margin: 3px 0 0; color: var(--main); font-size: 24px; }

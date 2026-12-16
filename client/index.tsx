@@ -146,6 +146,8 @@ export function App() {
   const [phase, setPhase] = useState<"idle" | "running" | "done">("idle");
   const [article, setArticle] = useState<Article | null>(null);
   const [desc, setDesc] = useState({ from: "", to: "" });
+  const [legacyRuns, setLegacyRuns] = useState<Set<string>>(new Set());
+  const checkedLegacy = useRef<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [noticeLeaving, setNoticeLeaving] = useState(false);
@@ -229,6 +231,40 @@ export function App() {
     const clear = window.setTimeout(() => setNotice(""), 4500);
     return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
   }, [notice]);
+  // A PB route is only beatable while every link it used still exists; Wikipedia edits can remove one.
+  useEffect(() => {
+    if (page !== "profile") return;
+    let active = true;
+    const finished = runs.filter((run) => run.outcome === "finished");
+    const counts = new Map<string, number>();
+    const best = new Map<string, Run>();
+    for (const run of finished) {
+      const key = `${run.from}→${run.to}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const current = best.get(key);
+      if (!current || run.timeMs < current.timeMs) best.set(key, run);
+    }
+    const candidates = [...best.entries()]
+      .filter(([key]) => (counts.get(key) ?? 0) >= 2)
+      .map(([, run]) => run)
+      .filter((run) => !checkedLegacy.current.has(run.id));
+    if (!candidates.length) return;
+    void (async () => {
+      for (const run of candidates) {
+        let broken = false, unknown = false;
+        for (let i = 0; i < run.steps.length - 1; i++) {
+          try {
+            const article = cachedArticle(run.steps[i].title) ?? await loadArticle(run.steps[i].title);
+            if (!article.links.includes(run.steps[i + 1].title)) { broken = true; break; }
+          } catch { unknown = true; break; }
+        }
+        if (unknown) continue;
+        checkedLegacy.current.add(run.id);
+        if (active && broken) setLegacyRuns((prev) => new Set(prev).add(run.id));
+      }
+    })();
+    return () => { active = false; };
+  }, [page, runs]);
   useEffect(() => {
     if (!cloud || identityLoaded.current) return;
     identityLoaded.current = true;
@@ -481,6 +517,7 @@ export function App() {
       wins: finished.length,
       winRate: runs.length ? Math.round((finished.length / runs.length) * 100) : 0,
       bestTime: finished.length ? Math.min(...finished.map((run) => run.timeMs)) : null,
+      bestTimeId: finished.length ? finished.reduce((best, run) => (run.timeMs < best.timeMs ? run : best)).id : null,
       recentMedian: recentTimes.length ? recentTimes[Math.floor(recentTimes.length / 2)] : null,
       bestClicks: finished.length ? Math.min(...finished.map((run) => run.steps.length - 1)) : null,
       ...dailyStreaks(runs),
@@ -526,7 +563,7 @@ export function App() {
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
-    {page === "profile" && phase !== "running" && <main class="content-page"><h1>profile</h1><div class="account-panel"><div><strong>{auth.isSignedIn ? `Signed in as ${auth.displayName || "Google account"}` : "Using this browser"}</strong><p>{auth.isSignedIn ? "Your runs and settings sync across devices." : "Play without an account, or sign in to keep runs and settings across devices."}</p></div>{auth.isSignedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary"/>}</div><dl class="stats-list"><div><dt>runs</dt><dd>{stats.total}</dd></div><div><dt>reached target</dt><dd>{stats.wins}</dd></div><div><dt>win rate</dt><dd>{stats.winRate}%</dd></div><div><dt>best time</dt><dd>{stats.bestTime === null ? "—" : `${formatTime(stats.bestTime, settings.timerDecimals)}s`}</dd></div><div><dt>recent median</dt><dd>{stats.recentMedian === null ? "—" : `${formatTime(stats.recentMedian, settings.timerDecimals)}s`}</dd></div><div><dt>fewest clicks</dt><dd>{stats.bestClicks ?? "—"}</dd></div><div><dt>daily streak</dt><dd>{stats.streak}</dd></div><div><dt>best streak</dt><dd>{stats.best}</dd></div></dl><div class="mode-stats"><p>sprint · {stats.sprint.total} runs · {stats.sprint.percent}% reached</p><p>zen · {stats.zen.total} runs · {stats.zen.percent}% reached</p></div><div class="history-list"><h2>recent runs</h2>{runs.slice(0, 30).map((run) => <div class="history-row"><span>{run.from} → {run.to}</span><span>{run.outcome === "finished" ? `${formatTime(run.timeMs, settings.timerDecimals)}s` : run.outcome}{run.outcome === "finished" && stats.bestByPair.get(`${run.from}→${run.to}`) === run.timeMs && <span class="pb-badge">PB</span>}</span><span>{run.steps.length - 1} clicks</span></div>)}</div>{runs.length > 0 && <button class="plain-button danger" onClick={() => { setRuns([]); void clearCloudRuns(); }}>clear run history</button>}</main>}
+    {page === "profile" && phase !== "running" && <main class="content-page"><h1>profile</h1><div class="account-panel"><div><strong>{auth.isSignedIn ? `Signed in as ${auth.displayName || "Google account"}` : "Using this browser"}</strong><p>{auth.isSignedIn ? "Your runs and settings sync across devices." : "Play without an account, or sign in to keep runs and settings across devices."}</p></div>{auth.isSignedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary"/>}</div><dl class="stats-list"><div><dt>runs</dt><dd>{stats.total}</dd></div><div><dt>reached target</dt><dd>{stats.wins}</dd></div><div><dt>win rate</dt><dd>{stats.winRate}%</dd></div><div><dt>best time</dt><dd>{stats.bestTime === null ? "—" : `${formatTime(stats.bestTime, settings.timerDecimals)}s${stats.bestTimeId && legacyRuns.has(stats.bestTimeId) ? " · legacy" : ""}`}</dd></div><div><dt>recent median</dt><dd>{stats.recentMedian === null ? "—" : `${formatTime(stats.recentMedian, settings.timerDecimals)}s`}</dd></div><div><dt>fewest clicks</dt><dd>{stats.bestClicks ?? "—"}</dd></div><div><dt>daily streak</dt><dd>{stats.streak}</dd></div><div><dt>best streak</dt><dd>{stats.best}</dd></div></dl><div class="mode-stats"><p>sprint · {stats.sprint.total} runs · {stats.sprint.percent}% reached</p><p>zen · {stats.zen.total} runs · {stats.zen.percent}% reached</p></div><div class="history-list"><h2>recent runs</h2>{runs.slice(0, 30).map((run) => <div class="history-row"><span>{run.from} → {run.to}</span><span>{run.outcome === "finished" ? `${formatTime(run.timeMs, settings.timerDecimals)}s` : run.outcome}{run.outcome === "finished" && stats.bestByPair.get(`${run.from}→${run.to}`) === run.timeMs && <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span>}</span><span>{run.steps.length - 1} clicks</span></div>)}</div>{runs.length > 0 && <button class="plain-button danger" onClick={() => { setRuns([]); void clearCloudRuns(); }}>clear run history</button>}</main>}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><button onClick={() => setPage("settings")}>{activeThemeName} theme</button></footer>}
   </div>;
 }
@@ -551,6 +588,7 @@ function RouteGraph({ result }: { result: Run }) {
   const [shortcuts, setShortcuts] = useState<RouteEdge[]>([]);
   const [selected, setSelected] = useState<RouteEdge | null>(null);
   const [inspectorState, setInspectorState] = useState<"idle" | "loading" | "done" | "failed">("idle");
+  const [linkMissing, setLinkMissing] = useState(false);
   const inspectorBodyRef = useRef<HTMLDivElement>(null);
   const inspectorScrollRef = useRef<HTMLDivElement>(null);
   const yourTitles = result.steps.map((step) => step.title);
@@ -583,6 +621,7 @@ function RouteGraph({ result }: { result: Run }) {
     if (!selected) { setInspectorState("idle"); return; }
     let active = true;
     setInspectorState("loading");
+    setLinkMissing(false);
     void (async () => {
       try {
         const article = cachedArticle(selected.from) ?? await loadArticle(selected.from);
@@ -593,7 +632,7 @@ function RouteGraph({ result }: { result: Run }) {
           link.dataset.target = "true";
           const scroller = inspectorScrollRef.current;
           if (scroller) scroller.scrollTo({ top: Math.max(0, link.offsetTop - scroller.clientHeight / 2), behavior: "smooth" });
-        }
+        } else setLinkMissing(true);
         setInspectorState("done");
       } catch { if (active) setInspectorState("failed"); }
     })();
@@ -633,7 +672,7 @@ function RouteGraph({ result }: { result: Run }) {
     </div>
     <div class="route-legend"><span><i class="sw-yours" />your route</span><span><i class="sw-optimal" />optimal route</span>{shortcuts.length > 0 && <span><i class="sw-shortcut" />shortcut you missed</span>}<span>click any line to see its link</span></div>
     {selected ? <div class="route-inspector">
-      <div class="route-inspector-head"><span>{selected.from} → {selected.to}{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${selected.saves}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}</span><button class="plain-button" onClick={() => setSelected(null)}>close</button></div>
+      <div class="route-inspector-head"><span>{selected.from} → {selected.to}{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${selected.saves}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}{linkMissing ? " · link no longer on this page" : ""}</span><button class="plain-button" onClick={() => setSelected(null)}>close</button></div>
       <div class="route-inspector-body" ref={inspectorScrollRef} onClickCapture={(event) => event.preventDefault()}>
         {inspectorState === "loading" && <p class="route-inspector-loading">opening {selected.from}…</p>}
         {inspectorState === "failed" && <p class="route-inspector-loading">Couldn’t open {selected.from}.</p>}
