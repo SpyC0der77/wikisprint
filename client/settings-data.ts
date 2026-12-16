@@ -111,7 +111,7 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
     toggle("finishSound", "finish sound", "Play when you reach the target."),
     { ...range("volume", "volume", 5, 100, 5, "%"), when: (s) => s.clickSound !== "off" || s.finishSound },
   ] },
-  { name: "results", settings: [toggle("optimalRoute", "six degrees of wikipedia", "On results, compare your route with the shortest one, see shortcuts you missed, and click any line to see its link. The lookup only runs when you ask for it.")] },
+  { name: "results", settings: [toggle("optimalRoute", "six degrees of wikipedia", "On results and in your run history, compare your route with the shortest one, see shortcuts you missed, and click any line to see its link. The lookup only runs when you ask for it.")] },
 ];
 
 const ARTICLE_STYLE_VERSION = 4;

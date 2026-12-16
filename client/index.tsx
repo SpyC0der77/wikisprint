@@ -1,4 +1,5 @@
 import { SignInWithGoogle, createClient, signOut, useAuth } from "lakebed/client";
+import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type app from "../server/index";
 import popular from "../lib/popular.json";
@@ -9,7 +10,44 @@ import { SettingsView } from "./settings-view";
 import { cachedArticle, cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
 
 const client = createClient<typeof app>();
-type Page = "play" | "settings" | "about" | "profile";
+type Page = "play" | "settings" | "about" | "profile" | "pair" | "run" | "leaderboards" | "missing";
+type Route = { page: Page; from?: string; to?: string; id?: string; date?: string };
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const encodeTitle = (title: string) => encodeURIComponent(title.replace(/ /g, "_"));
+const decodePart = (part: string) => { try { return decodeURIComponent(part); } catch { return ""; } };
+function routeFromPath(pathname: string): Route {
+  const [head = "", ...rest] = pathname.replace(/\/+$/, "").split("/").slice(1);
+  if (!head || head === "index.html" || head === "auth") return { page: "play" };
+  if (rest.length === 0 && (head === "settings" || head === "about")) return { page: head };
+  if (rest.length === 0 && (head === "account" || head === "profile")) return { page: "profile" };
+  if ((head === "leaderboards" || head === "leaderboard") && (rest.length === 0 || (rest.length === 1 && DATE_RE.test(rest[0])))) return { page: "leaderboards", date: rest[0] };
+  if (head === "pair" && rest.length === 2) {
+    const [from, to] = rest.map((part) => decodePart(part).replace(/_/g, " ").trim());
+    if (from && to) return { page: "pair", from, to };
+  }
+  if (head === "run" && rest.length === 1 && decodePart(rest[0])) return { page: "run", id: decodePart(rest[0]) };
+  return { page: "missing" };
+}
+function pathFor(route: Route) {
+  switch (route.page) {
+    case "play": return "/";
+    case "profile": return "/account";
+    case "leaderboards": return route.date ? `/leaderboards/${route.date}` : "/leaderboards";
+    case "pair": return `/pair/${encodeTitle(route.from ?? "")}/${encodeTitle(route.to ?? "")}`;
+    case "run": return `/run/${encodeURIComponent(route.id ?? "")}`;
+    case "missing": return location.pathname;
+    default: return `/${route.page}`;
+  }
+}
+const pairUrl = (from: string, to: string) => new URL(pathFor({ page: "pair", from, to }), location.origin).href;
+let navigate: (route: Route) => void = () => {};
+function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildren; class?: string; role?: string; title?: string; "aria-label"?: string; "aria-current"?: "page" }) {
+  return <a {...rest} href={pathFor(to)} onClick={(event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(to);
+  }}>{children}</a>;
+}
 type Mode = "sprint" | "zen";
 type Outcome = "finished" | "quit" | "time" | "clicks";
 type Step = { title: string; at: number };
@@ -55,6 +93,42 @@ const readLocal = (): { runs: Run[]; settings: Settings } => {
 const writeLocal = (runs: Run[], settings: Settings) => { try { localStorage.setItem(KEY, JSON.stringify({ runs: runs.slice(0, 500), settings })); } catch {} };
 const formatTime = (ms: number, decimals = 1) => (ms / 1000).toFixed(decimals);
 const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
+const dailyBoard = (date: string) => `daily:${date}`;
+const pairBoard = (from: string, to: string) => `pair:${from}|${to}`;
+function boardForRun(run: Run) {
+  return run.daily ? dailyBoard(run.daily) : pairBoard(run.steps[0]?.title ?? run.from, run.steps[run.steps.length - 1]?.title ?? run.to);
+}
+function computeStats(runs: Run[]) {
+  const finished = runs.filter((run) => run.outcome === "finished");
+  const recentTimes = finished.slice(0, 10).map((run) => run.timeMs).sort((a, b) => a - b);
+  const bestByPair = new Map<string, number>();
+  const pairCounts = new Map<string, number>();
+  for (const run of finished) {
+    const key = `${run.from}→${run.to}`;
+    pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+    bestByPair.set(key, Math.min(bestByPair.get(key) ?? Infinity, run.timeMs));
+  }
+  for (const [key, count] of pairCounts) if (count < 2) bestByPair.delete(key);
+  const byMode = (value: Mode) => {
+    const list = runs.filter((run) => run.mode === value);
+    const wins = list.filter((run) => run.outcome === "finished").length;
+    return { total: list.length, percent: list.length ? Math.round((wins / list.length) * 100) : 0 };
+  };
+  return {
+    total: runs.length,
+    wins: finished.length,
+    winRate: runs.length ? Math.round((finished.length / runs.length) * 100) : 0,
+    bestTime: finished.length ? Math.min(...finished.map((run) => run.timeMs)) : null,
+    bestTimeId: finished.length ? finished.reduce((best, run) => (run.timeMs < best.timeMs ? run : best)).id : null,
+    recentMedian: recentTimes.length ? recentTimes[Math.floor(recentTimes.length / 2)] : null,
+    bestClicks: finished.length ? Math.min(...finished.map((run) => run.steps.length - 1)) : null,
+    ...dailyStreaks(runs),
+    bestByPair,
+    sprint: byMode("sprint"),
+    zen: byMode("zen"),
+  };
+}
+type Stats = ReturnType<typeof computeStats>;
 function dailyStreaks(runs: Run[]) {
   const days = [...new Set(runs.filter((run) => run.daily && run.outcome === "finished").map((run) => run.daily as string))].sort();
   let best = 0, current = 0, last = "";
@@ -93,13 +167,15 @@ function seededRandom(seedText: string) {
   };
 }
 type DailyPair = { date: string; from: string; to: string };
-let dailyCache: { date: string; promise: Promise<DailyPair> } | null = null;
+const dailyCache = new Map<string, Promise<DailyPair>>();
 function dailyPairFor(date: string): Promise<DailyPair> {
-  if (dailyCache?.date !== date) {
-    dailyCache = { date, promise: prepareDailyPair(date) };
-    dailyCache.promise.catch(() => { if (dailyCache?.date === date) dailyCache = null; });
+  let pending = dailyCache.get(date);
+  if (!pending) {
+    pending = prepareDailyPair(date);
+    dailyCache.set(date, pending);
+    pending.catch(() => { if (dailyCache.get(date) === pending) dailyCache.delete(date); });
   }
-  return dailyCache.promise;
+  return pending;
 }
 async function prepareDailyPair(date: string): Promise<DailyPair> {
   const pool = popular as string[];
@@ -163,13 +239,18 @@ export function App() {
   const saveSettings = client.useMutation("saveSettings");
   const clearCloudRuns = client.useMutation("clearRuns");
   const setRunLegacy = client.useMutation("setRunLegacy");
-  const [page, setPage] = useState<Page>("play");
+  const [route, setRoute] = useState<Route>(() => routeFromPath(location.pathname));
+  const page = route.page;
   const [settings, setSettings] = useState<Settings>(saved.current.settings);
   const [runs, setRuns] = useState<Run[]>(saved.current.runs);
   const [modeOverride, setModeOverride] = useState<Mode | null>(null);
   const mode = modeOverride ?? settings.defaultMode;
   const [pair, setPair] = useState(pairFromUrl);
   const [dailyPair, setDailyPair] = useState<DailyPair | null>(null);
+  const pendingReplay = useRef(false);
+  const pairView = route.page === "pair" && route.from && route.to ? { from: route.from, to: route.to } : null;
+  const [pairMenuOpen, setPairMenuOpen] = useState(false);
+  const dailyBoardData = client.useQuery("leaderboard", dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? dailyBoard(dayKey()) : "");
   const [phase, setPhase] = useState<"idle" | "running" | "done">("idle");
   const [article, setArticle] = useState<Article | null>(null);
   const [desc, setDesc] = useState({ from: "", to: "" });
@@ -211,6 +292,19 @@ export function App() {
           : (pageIsDark ? settings.darkTheme : settings.lightTheme);
   const palette = activeThemeName === "custom" ? settings.customTheme : THEMES[activeThemeName as keyof typeof THEMES];
 
+  function go(next: Route, replace = false) {
+    const path = pathFor(next);
+    if (path !== location.pathname || location.search) history[replace ? "replaceState" : "pushState"](null, "", path);
+    setPairMenuOpen(false);
+    if (pathFor(route) !== path) window.scrollTo(0, 0);
+    setRoute(next);
+  }
+  const setPage = (next: Page) => go({ page: next });
+  navigate = go;
+  useEffect(() => {
+    const label = pairView ? `${pairView.from} → ${pairView.to}` : page === "profile" ? "account" : page === "missing" ? "not found" : page === "play" ? "" : page;
+    document.title = label ? `${label} · wikisprint` : "wikisprint";
+  }, [route]);
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--bg", palette.bg); root.style.setProperty("--alt", palette.alt); root.style.setProperty("--sub", palette.sub);
@@ -251,6 +345,7 @@ export function App() {
   }, []);
   useEffect(() => { writeLocal(runs, settings); }, [runs, settings]);
   useEffect(() => { void dailyPairFor(dayKey()).then((daily) => setDailyPair(daily)).catch(() => {}); }, []);
+  useEffect(() => { if (pendingReplay.current && page === "play" && phase !== "running" && pair.from && pair.to) { pendingReplay.current = false; void start(); } }, [page, pair, phase]);
   useEffect(() => {
     if (!notice) return;
     setNoticeLeaving(false);
@@ -335,9 +430,24 @@ export function App() {
     void warmNextPair(settings).catch(() => {});
   }, [page, phase, pair.from, pair.to, pairSettingsKey(settings)]);
   useEffect(() => {
+    if (!pairMenuOpen) return;
+    const onDown = (event: MouseEvent) => { if (!(event.target as HTMLElement).closest(".pair-menu")) setPairMenuOpen(false); };
+    const onEsc = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopImmediatePropagation(); setPairMenuOpen(false); } };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onEsc, true);
+    return () => { document.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onEsc, true); };
+  }, [pairMenuOpen]);
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = target.matches("input, textarea, select");
+      if (page === "pair" && phase !== "running") {
+        if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key === "Escape") { event.preventDefault(); setPage("play"); }
+        else if (event.key === "Enter" && pairView) { event.preventDefault(); startPair(pairView.from, pairView.to); }
+        return;
+      }
+      if (page !== "play" && phase !== "running") return;
       if (event.key.toLowerCase() === "z" && !typing && phase !== "running") { setModeOverride((current) => (current ?? settings.defaultMode) === "zen" ? "sprint" : "zen"); return; }
       if (settings.newPairKey !== "off" && event.key.toLowerCase() === settings.newPairKey && !typing) {
         event.preventDefault();
@@ -356,11 +466,19 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, pair, article, steps, mode, settings]);
+  }, [phase, pair, article, steps, mode, settings, page, pairView]);
 
+  // One guard entry while a run is live, so the browser's back button steps back in the run instead of leaving it.
+  const guarded = useRef(false);
   useEffect(() => {
-    const onPop = () => { if (phase === "running") { history.pushState(null, "", location.href); if (settings.back && steps.length > 1) void move(steps[steps.length - 2].title); } };
-    if (phase === "running") history.pushState(null, "", location.href);
+    if (phase !== "running") {
+      if (guarded.current) { guarded.current = false; if (history.state?.wikisprintRun) history.back(); }
+      const onPop = () => { setPairMenuOpen(false); setRoute(routeFromPath(location.pathname)); };
+      window.addEventListener("popstate", onPop); return () => window.removeEventListener("popstate", onPop);
+    }
+    if (!history.state?.wikisprintRun) history.pushState({ wikisprintRun: true }, "", location.href);
+    guarded.current = true;
+    const onPop = () => { history.pushState({ wikisprintRun: true }, "", location.href); if (settings.back && steps.length > 1) void move(steps[steps.length - 2].title); };
     window.addEventListener("popstate", onPop); return () => window.removeEventListener("popstate", onPop);
   }, [phase, steps, settings.back]);
 
@@ -399,6 +517,7 @@ export function App() {
     return promise;
   }
   async function deal() {
+    pendingReplay.current = false;
     const key = pairSettingsKey(settings);
     setNotice(""); setResult(null); setPhase("idle"); setArticle(null);
     const ready = preparedPair.current?.key === key ? Promise.resolve(preparedPair.current.value) : warmNextPair(settings);
@@ -423,13 +542,7 @@ export function App() {
       setPair({ from: daily.from, to: daily.to });
     } catch { setNotice("Today's daily pair couldn't be prepared. Try again in a bit."); }
   }
-  function challengeUrl(from = pair.from, to = pair.to) {
-    const url = new URL(location.href);
-    url.search = "";
-    url.searchParams.set("from", from);
-    url.searchParams.set("to", to);
-    return url.href;
-  }
+  const challengeUrl = (from = pair.from, to = pair.to) => pairUrl(from, to);
   async function copyText(text: string, message: string) {
     try { await navigator.clipboard.writeText(text); setNotice(message); }
     catch { setNotice(text); }
@@ -459,6 +572,24 @@ export function App() {
     }
   }
   const legacyRuns = useMemo(() => new Set(runs.filter((run) => run.legacy).map((run) => run.id)), [runs]);
+  function startPair(from: string, to: string) {
+    pendingReplay.current = true;
+    setPair({ from, to });
+    setResult(null);
+    setPhase("idle");
+    setArticle(null);
+    setPage("play");
+  }
+  function replayRun(run: Run) {
+    pendingReplay.current = true;
+    setModeOverride(run.mode);
+    setPair({ from: run.steps[0]?.title ?? run.from, to: run.steps[run.steps.length - 1]?.title ?? run.to });
+    setResult(null);
+    setPhase("idle");
+    setArticle(null);
+    setPage("play");
+    document.documentElement.classList.remove("in-run");
+  }
   async function start() {
     if (!pair.from || !pair.to || loading) return;
     setLoading(true);
@@ -516,49 +647,21 @@ export function App() {
     if (["pool", "list", "listFor", "avoidDirect", "banned"].includes(key)) setPair({ from: "", to: "" });
   }
   const currentTime = phase === "running" ? Math.max(0, now - startedAt) : 0;
-  const stats = useMemo(() => {
-    const finished = runs.filter((run) => run.outcome === "finished");
-    const recentTimes = finished.slice(0, 10).map((run) => run.timeMs).sort((a, b) => a - b);
-    const bestByPair = new Map<string, number>();
-    const pairCounts = new Map<string, number>();
-    for (const run of finished) {
-      const key = `${run.from}→${run.to}`;
-      pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
-      bestByPair.set(key, Math.min(bestByPair.get(key) ?? Infinity, run.timeMs));
-    }
-    for (const [key, count] of pairCounts) if (count < 2) bestByPair.delete(key);
-    const byMode = (value: Mode) => {
-      const list = runs.filter((run) => run.mode === value);
-      const wins = list.filter((run) => run.outcome === "finished").length;
-      return { total: list.length, percent: list.length ? Math.round((wins / list.length) * 100) : 0 };
-    };
-    return {
-      total: runs.length,
-      wins: finished.length,
-      winRate: runs.length ? Math.round((finished.length / runs.length) * 100) : 0,
-      bestTime: finished.length ? Math.min(...finished.map((run) => run.timeMs)) : null,
-      bestTimeId: finished.length ? finished.reduce((best, run) => (run.timeMs < best.timeMs ? run : best)).id : null,
-      recentMedian: recentTimes.length ? recentTimes[Math.floor(recentTimes.length / 2)] : null,
-      bestClicks: finished.length ? Math.min(...finished.map((run) => run.steps.length - 1)) : null,
-      ...dailyStreaks(runs),
-      bestByPair,
-      sprint: byMode("sprint"),
-      zen: byMode("zen"),
-    };
-  }, [runs]);
+  const stats = useMemo(() => computeStats(runs), [runs]);
   if (auth.isLoading) return <main class="loading-state">wikisprint</main>;
   const zen = page === "play" && mode === "zen" && phase !== "running";
   return <div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
     <style>{styles}</style>
     {!zen && phase !== "running" && <header class="topbar">
-      <button class="brand" onClick={() => setPage("play")} aria-label="wikisprint home">{logo}<span>wikisprint</span></button>
+      <Link class="brand" to={{ page: "play" }} aria-label="wikisprint home">{logo}<span>wikisprint</span></Link>
       <nav aria-label="Main navigation">
-        <button class="nav-button" aria-current={page === "play" ? "page" : undefined} onClick={() => setPage("play")}>play</button>
-        <button class="nav-button" aria-current={page === "settings" ? "page" : undefined} onClick={() => setPage("settings")}>settings</button>
-        <button class="nav-button" aria-current={page === "about" ? "page" : undefined} onClick={() => setPage("about")}>about</button>
+        <Link class="nav-button" to={{ page: "play" }} aria-current={page === "play" ? "page" : undefined}>play</Link>
+        <Link class="nav-button" to={{ page: "leaderboards" }} aria-current={page === "leaderboards" ? "page" : undefined}>leaderboards</Link>
+        <Link class="nav-button" to={{ page: "settings" }} aria-current={page === "settings" ? "page" : undefined}>settings</Link>
+        <Link class="nav-button" to={{ page: "about" }} aria-current={page === "about" ? "page" : undefined}>about</Link>
       <button class="nav-button zen-toggle" aria-pressed={mode === "zen"} onClick={() => setModeOverride(mode === "zen" ? "sprint" : "zen")}>zen mode</button>
       </nav>
-      <button class="nav-button account-link" onClick={() => setPage("profile")}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</button>
+      <Link class="nav-button account-link" to={{ page: "profile" }} aria-current={page === "profile" ? "page" : undefined}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</Link>
     </header>}
     {notice && <div key="notice" class={`toast${noticeLeaving ? " toast-leaving" : ""}`} role="status" aria-live="polite"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg><span>{notice}</span></div>}
     {phase === "running" && page === "play" && article ? <div class="run-screen">
@@ -571,20 +674,25 @@ export function App() {
     </div> : page === "play" ? <main class={`play-area ${zen ? "zen-area" : ""}`}>
       {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
       {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks{result.daily ? " · daily" : ""}</p>}
-      {phase === "done" && result && <div class="result-actions"><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button></div>}
-      {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}</p>}
+      {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: result.steps[0]?.title ?? result.from, to: result.steps[result.steps.length - 1]?.title ?? result.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link></div>}
+      {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyBoardData && dailyBoardData.mine ? ` · ranked #${dailyBoardData.mine.rank} of ${dailyBoardData.mine.total}` : ""}</p>}
       {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run])} />}
+      {phase === "done" && result && result.outcome === "finished" && <Leaderboard board={boardForRun(result)} heading={result.daily ? "daily leaderboard" : "pair leaderboard"} decimals={settings.timerDecimals} />}
       <section class="pair-picker" aria-label="Choose articles">
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
-        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><button class="plain-button" disabled={!pair.from || !pair.to} onClick={() => void copyText(challengeUrl(), "Challenge link copied.")}>copy link</button></div>
+        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>copy link</button></div>}</div></div>
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
+    {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} onStart={startPair} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
+    {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={!!cloud} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} />}
+    {page === "leaderboards" && phase !== "running" && <LeaderboardsPage date={route.date} runs={runs} decimals={settings.timerDecimals} />}
+    {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
-    {page === "profile" && phase !== "running" && <main class="content-page"><h1>profile</h1><div class="account-panel"><div><strong>{auth.isSignedIn ? `Signed in as ${auth.displayName || "Google account"}` : "Using this browser"}</strong><p>{auth.isSignedIn ? "Your runs and settings sync across devices." : "Play without an account, or sign in to keep runs and settings across devices."}</p></div>{auth.isSignedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary"/>}</div><dl class="stats-list"><div><dt>runs</dt><dd>{stats.total}</dd></div><div><dt>reached target</dt><dd>{stats.wins}</dd></div><div><dt>win rate</dt><dd>{stats.winRate}%</dd></div><div><dt>best time</dt><dd>{stats.bestTime === null ? "—" : `${formatTime(stats.bestTime, settings.timerDecimals)}s${stats.bestTimeId && legacyRuns.has(stats.bestTimeId) ? " · legacy" : ""}`}</dd></div><div><dt>recent median</dt><dd>{stats.recentMedian === null ? "—" : `${formatTime(stats.recentMedian, settings.timerDecimals)}s`}</dd></div><div><dt>fewest clicks</dt><dd>{stats.bestClicks ?? "—"}</dd></div><div><dt>daily streak</dt><dd>{stats.streak}</dd></div><div><dt>best streak</dt><dd>{stats.best}</dd></div></dl><div class="mode-stats"><p>sprint · {stats.sprint.total} runs · {stats.sprint.percent}% reached</p><p>zen · {stats.zen.total} runs · {stats.zen.percent}% reached</p></div><div class="history-list"><h2>recent runs</h2>{runs.slice(0, 30).map((run) => <div class="history-row"><span>{run.from} → {run.to}</span><span>{run.outcome === "finished" ? `${formatTime(run.timeMs, settings.timerDecimals)}s` : run.outcome}{run.outcome === "finished" && stats.bestByPair.get(`${run.from}→${run.to}`) === run.timeMs && <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span>}</span><span>{run.steps.length - 1} clicks</span></div>)}</div>{runs.length > 0 && <button class="plain-button danger" onClick={() => { setRuns([]); void clearCloudRuns(); }}>clear run history</button>}</main>}
-    {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><button onClick={() => setPage("settings")}>{activeThemeName} theme</button></footer>}
+    {page === "profile" && phase !== "running" && <AccountPage signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={() => { setRuns([]); void clearCloudRuns(); }} />}
+    {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
   </div>;
 }
 
@@ -597,6 +705,278 @@ function runBar(settings: Settings, pair: { from: string; to: string }, steps: S
     {settings.contents && sections.length > 0 && <button class="contents-toggle" aria-expanded={contentsOpen} onClick={() => setContentsOpen(!contentsOpen)}>contents</button>}
     <button class="run-quit" onClick={() => quit("quit")} aria-label="Quit run">quit</button>
   </header>;
+}
+
+function Section({ title, aside, children }: { title: string; aside?: ComponentChildren; children?: ComponentChildren }) {
+  return <section class="section">
+    <div class="section-head"><h2>{title}</h2>{aside && <div class="section-aside">{aside}</div>}</div>
+    {children}
+  </section>;
+}
+
+function PageHead({ crumbs, title, meta, actions }: { crumbs: [string, Route][]; title: ComponentChildren; meta?: ComponentChildren; actions?: ComponentChildren }) {
+  return <header class="page-head">
+    <nav class="crumbs" aria-label="Breadcrumb">{crumbs.map(([label, to], i) => <>{i > 0 && <span aria-hidden="true">/</span>}<Link to={to}>{label}</Link></>)}</nav>
+    <h1>{title}</h1>
+    {meta && <p class="page-meta">{meta}</p>}
+    {actions && <div class="page-actions">{actions}</div>}
+  </header>;
+}
+
+const pairTitle = (from: string, to: string) => <>{from} <span class="title-arrow" aria-hidden="true">→</span><span class="sr-only"> to </span> <em>{to}</em></>;
+
+function LeaderboardBody({ board, decimals }: { board: string; decimals: number }) {
+  const data = client.useQuery("leaderboard", board);
+  if (!data) return <p class="leaderboard-empty">loading…</p>;
+  return <>
+    {data.entries.length === 0 ? <p class="leaderboard-empty">No finishers yet. Be the first on this board.</p> : <ol class="lb-table">{data.entries.map((entry, i) => <li class={entry.mine ? "lb-mine" : ""}><span class="lb-rank">{i + 1}</span><span class="lb-name">{entry.name}</span><span class="lb-time">{formatTime(entry.timeMs, decimals)}s</span><span class="lb-clicks">{plural(entry.clicks, "click")}</span></li>)}</ol>}
+    {data.mine ? <p class="leaderboard-mine">you're #{data.mine.rank} of {data.mine.total}{data.mine.total > 1 ? ` · faster than ${data.mine.beatenPct}% of finishers` : ""} · {formatTime(data.mine.timeMs, decimals)}s</p> : data.total > 0 ? <p class="leaderboard-note">{plural(data.total, "finisher")} so far. Finish to join the board.</p> : null}
+  </>;
+}
+
+function Leaderboard({ board, heading, decimals = 1, panel = false, aside }: { board: string; heading: string; decimals?: number; panel?: boolean; aside?: ComponentChildren }) {
+  if (panel) return <Section title={heading} aside={aside}><div class="panel"><LeaderboardBody board={board} decimals={decimals} /></div></Section>;
+  return <section class="leaderboard" aria-label={heading}><h3>{heading}</h3><LeaderboardBody board={board} decimals={decimals} /></section>;
+}
+
+function RunRow({ run, label, decimals, badge }: { run: Run; label: ComponentChildren; decimals: number; badge?: ComponentChildren }) {
+  return <Link class="history-row" to={{ page: "run", id: run.id }}>
+    <span>{label}</span>
+    <span>{run.outcome === "finished" ? `${formatTime(run.timeMs, decimals)}s` : run.outcome}{badge}</span>
+    <span>{plural(run.steps.length - 1, "click")}</span>
+  </Link>;
+}
+
+function AccountPage({ signedIn, name, stats, runs, legacyRuns, decimals, onClear }: { signedIn: boolean; name?: string | null; stats: Stats; runs: Run[]; legacyRuns: Set<string>; decimals: number; onClear: () => void }) {
+  const [shown, setShown] = useState(30);
+  const time = (ms: number | null) => (ms === null ? "—" : `${formatTime(ms, decimals)}s`);
+  return <main class="content-page dash">
+    <PageHead crumbs={[["play", { page: "play" }], ["account", { page: "profile" }]]} title={signedIn ? (name || "your account") : "your account"}
+      meta={signedIn ? "Your runs and settings sync across devices." : "Playing as a guest in this browser. Sign in to keep runs and settings across devices."}
+      actions={signedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary" />} />
+    <Section title="overview" aside={<span>sprint {stats.sprint.total} runs · {stats.sprint.percent}% reached · zen {stats.zen.total} runs · {stats.zen.percent}% reached</span>}>
+      <dl class="panel stat-grid stat-grid-4">
+        <div class="stat-hero"><dt>best time</dt><dd>{time(stats.bestTime)}{stats.bestTimeId && legacyRuns.has(stats.bestTimeId) ? <small> legacy</small> : null}</dd></div>
+        <div><dt>runs</dt><dd>{stats.total}</dd></div>
+        <div><dt>reached target</dt><dd>{stats.wins}</dd></div>
+        <div><dt>win rate</dt><dd>{stats.winRate}%</dd></div>
+        <div><dt>recent median</dt><dd>{time(stats.recentMedian)}</dd></div>
+        <div><dt>fewest clicks</dt><dd>{stats.bestClicks ?? "—"}</dd></div>
+        <div><dt>daily streak</dt><dd>{stats.streak}</dd></div>
+        <div><dt>best streak</dt><dd>{stats.best}</dd></div>
+      </dl>
+    </Section>
+    <div class="dash-grid">
+      <div class="dash-col">
+        <Section title="recent runs" aside={runs.length ? <span>{plural(runs.length, "run")}</span> : undefined}>
+          <div class="panel">
+            {runs.length === 0 ? <p class="leaderboard-empty">No runs yet. <Link to={{ page: "play" }}>Play one</Link>.</p> : <>
+              {runs.slice(0, shown).map((run) => <RunRow run={run} decimals={decimals} label={`${run.from} → ${run.to}`} badge={run.outcome === "finished" && stats.bestByPair.get(`${run.from}→${run.to}`) === run.timeMs ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}
+              {runs.length > shown && <button class="plain-button panel-more" onClick={() => setShown((n) => n + 30)}>show {Math.min(30, runs.length - shown)} more</button>}
+            </>}
+          </div>
+        </Section>
+        {runs.length > 0 && <button class="plain-button danger" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClear(); }}>clear run history</button>}
+      </div>
+      <div class="dash-col">
+        <Leaderboard panel board={dailyBoard(dayKey())} heading="today's daily" decimals={decimals} aside={<Link to={{ page: "leaderboards" }}>all leaderboards</Link>} />
+      </div>
+    </div>
+  </main>;
+}
+
+function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onReplay }: { run: Run | null; loaded: boolean; legacyBroken: boolean; decimals: number; ensureLegacy: (run: Run) => void; onReplay: (run: Run) => void }) {
+  if (!run) return <main class="content-page dash">
+    <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "profile" }]]} title="run not found"
+      meta={loaded ? "This run isn't in your history. Runs are only visible to the player who made them." : "Loading your runs…"} />
+  </main>;
+  const from = run.steps[0]?.title ?? run.from, to = run.outcome === "finished" ? run.steps[run.steps.length - 1]?.title ?? run.to : run.to;
+  const finished = run.outcome === "finished";
+  const clicks = run.steps.length - 1;
+  const slowest = Math.max(0, ...run.steps.map((step, i) => (i ? step.at - run.steps[i - 1].at : 0)));
+  return <main class="content-page dash">
+    <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "run", id: run.id }]]} title={pairTitle(from, to)}
+      meta={<>{new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {run.mode}{run.daily && <span class="chip">daily {run.daily}</span>}{legacyBroken && <span class="chip chip-warn">route no longer exists</span>}</>}
+      actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
+    <dl class="panel stat-grid stat-strip">
+      <div class="stat-hero"><dt>{finished ? "time" : "result"}</dt><dd>{finished ? `${formatTime(run.timeMs, decimals)}s` : run.outcome}</dd></div>
+      <div><dt>clicks</dt><dd>{clicks}</dd></div>
+      <div><dt>avg per click</dt><dd>{clicks ? `${formatTime(run.timeMs / clicks, decimals)}s` : "—"}</dd></div>
+      <div><dt>slowest click</dt><dd>{clicks ? `${formatTime(slowest, decimals)}s` : "—"}</dd></div>
+    </dl>
+    <div class="dash-grid">
+      <div class="dash-col">
+        <Section title="route">
+          <ol class="panel step-list">{run.steps.map((step, i) => <li class={`${i === 0 ? "step-start" : ""}${finished && i === run.steps.length - 1 ? " step-end" : ""}`}>
+            <span class="step-n">{i === 0 ? "start" : i}</span>
+            <span class="step-title">{step.title}</span>
+            <span class="step-split">{i === 0 ? "" : `+${formatTime(step.at - run.steps[i - 1].at, decimals)}s`}</span>
+            <span class="step-at">{i === 0 ? "" : `${formatTime(step.at, decimals)}s`}</span>
+          </li>)}</ol>
+        </Section>
+      </div>
+      <div class="dash-col">
+        {finished ? <Leaderboard panel board={boardForRun(run)} heading={run.daily ? "daily leaderboard" : "pair leaderboard"} decimals={decimals} /> : <Section title="leaderboard"><div class="panel"><p class="leaderboard-empty">Only finished runs go on the leaderboard.</p></div></Section>}
+      </div>
+    </div>
+    {finished && <Section title="vs. the shortest route"><div class="panel"><RouteGraph key={run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} /></div></Section>}
+  </main>;
+}
+
+function LeaderboardsPage({ date, runs, decimals }: { date?: string; runs: Run[]; decimals: number }) {
+  const today = dayKey();
+  const day = date ?? today;
+  const [daily, setDaily] = useState<{ status: "loading" | "failed" | "done"; pair: DailyPair | null }>({ status: "loading", pair: null });
+  useEffect(() => {
+    if (day > today) return;
+    let active = true;
+    setDaily({ status: "loading", pair: null });
+    dailyPairFor(day).then((pair) => { if (active) setDaily({ status: "done", pair }); }).catch(() => { if (active) setDaily({ status: "failed", pair: null }); });
+    return () => { active = false; };
+  }, [day]);
+  const shift = (days: number) => { const next = new Date(`${day}T00:00:00Z`); next.setUTCDate(next.getUTCDate() + days); return dayKey(next); };
+  const label = day === today ? "today" : shift(1) === today ? "yesterday" : new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
+  const played = useMemo(() => {
+    const pairs = new Map<string, { from: string; to: string; best: number; count: number }>();
+    for (const run of runs) {
+      if (run.outcome !== "finished") continue;
+      const from = run.steps[0]?.title ?? run.from, to = run.steps[run.steps.length - 1]?.title ?? run.to, key = `${from}|${to}`;
+      const entry = pairs.get(key);
+      if (entry) { entry.best = Math.min(entry.best, run.timeMs); entry.count++; }
+      else pairs.set(key, { from, to, best: run.timeMs, count: 1 });
+    }
+    return [...pairs.values()].slice(0, 15);
+  }, [runs]);
+  const dayNav = <nav class="day-nav" aria-label="Choose a day">
+    <Link class="day-step" to={{ page: "leaderboards", date: shift(-1) }} aria-label="previous day" title="previous day">←</Link>
+    <span class="day-label">{label}{day !== today && <small>{day}</small>}</span>
+    {day < today ? <Link class="day-step" to={shift(1) === today ? { page: "leaderboards" } : { page: "leaderboards", date: shift(1) }} aria-label="next day" title="next day">→</Link> : <span class="day-step day-step-off" aria-hidden="true">→</span>}
+  </nav>;
+  return <main class="content-page dash">
+    <PageHead crumbs={[["play", { page: "play" }], ["leaderboards", { page: "leaderboards" }]]} title="leaderboards" meta="One daily pair for everyone, plus a board for every pair anyone has finished." />
+    <div class="dash-grid">
+      <div class="dash-col">
+        <Section title="daily" aside={dayNav}>
+          <div class="panel">
+            {day > today ? <p class="leaderboard-empty">That day hasn't happened yet.</p> : <>
+              <div class="daily-pair-card">
+                {daily.status === "done" && daily.pair ? <>
+                  <Link class="daily-pair-title" to={{ page: "pair", from: daily.pair.from, to: daily.pair.to }}>{pairTitle(daily.pair.from, daily.pair.to)}</Link>
+                  <span class="daily-pair-sub">{day === today ? "today's daily pair" : `daily pair for ${label}`}</span>
+                </> : <span class="daily-pair-sub">{daily.status === "failed" ? "The daily pair for this day couldn't be loaded." : "loading the daily pair…"}</span>}
+              </div>
+              <LeaderboardBody board={dailyBoard(day)} decimals={decimals} />
+            </>}
+          </div>
+        </Section>
+      </div>
+      <div class="dash-col">
+        <Section title="your pairs" aside={played.length ? <span>best · finishes</span> : undefined}>
+          <div class="panel">
+            {played.length === 0 ? <p class="leaderboard-empty">Finish a run and its pair shows up here, with a link to its leaderboard.</p> : played.map((entry) => <Link class="history-row" to={{ page: "pair", from: entry.from, to: entry.to }}><span>{entry.from} → {entry.to}</span><span>{formatTime(entry.best, decimals)}s</span><span>{entry.count}×</span></Link>)}
+          </div>
+        </Section>
+      </div>
+    </div>
+  </main>;
+}
+
+async function shortestPaths(source: string, target: string) {
+  const response = await fetch("https://api.sixdegreesofwikipedia.com/paths", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, target }) });
+  if (!response.ok) throw new Error("lookup failed");
+  const data = await response.json() as { paths: number[][]; pages: Record<string, { title: string }> };
+  return data.paths.map((path) => path.map((id) => data.pages[id]?.title ?? ""));
+}
+
+const plural = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
+
+function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, onStart, onCopy }: { from: string; to: string; runs: Run[]; decimals: number; dailyPair: DailyPair | null; legacyRuns: Set<string>; onStart: (from: string, to: string) => void; onCopy: (from: string, to: string) => void }) {
+  const [ends, setEnds] = useState<{ from: Article; to: Article } | null>(null);
+  const [error, setError] = useState("");
+  const [desc, setDesc] = useState({ from: "", to: "" });
+  const [route, setRoute] = useState<{ status: "idle" | "loading" | "failed" | "done"; paths: string[][] }>({ status: "idle", paths: [] });
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
+        if (!active) return;
+        if (first.title === last.title) throw new Error("Choose two different articles.");
+        setEnds({ from: first, to: last });
+        const [a, b] = await Promise.all([description(first.title), description(last.title)]);
+        if (active) setDesc({ from: a, to: b });
+      } catch (err) { if (active) setError(err instanceof Error ? err.message : "Couldn't open that pair."); }
+    })();
+    return () => { active = false; };
+  }, [from, to]);
+
+  const F = ends?.from.title ?? from, T = ends?.to.title ?? to;
+  const mine = runs.filter((run) => (run.steps[0]?.title ?? run.from) === F && (run.outcome === "finished" ? run.steps[run.steps.length - 1]?.title === T : run.to === T || cleanTitle(run.to) === cleanTitle(T)));
+  const finished = mine.filter((run) => run.outcome === "finished");
+  const times = finished.map((run) => run.timeMs).sort((a, b) => a - b);
+  const best = finished.length ? finished.reduce((a, b) => (b.timeMs < a.timeMs ? b : a)) : null;
+  const isDaily = !!dailyPair && dailyPair.date === dayKey() && dailyPair.from === F && dailyPair.to === T;
+  const wiki = (title: string) => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
+  const loadingValue = <span class="fact-loading">…</span>;
+
+  async function findRoute() {
+    setRoute({ status: "loading", paths: [] });
+    try { setRoute({ status: "done", paths: await shortestPaths(F, T) }); }
+    catch { setRoute({ status: "failed", paths: [] }); }
+  }
+
+  return <main class="content-page dash">
+    <PageHead crumbs={[["play", { page: "play" }], ["pair", { page: "pair", from: F, to: T }]]} title={pairTitle(F, T)}
+      meta={isDaily ? <span class="chip">today's daily pair</span> : undefined}
+      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>copy link</button></>} />
+    {error ? <div class="panel"><p class="pair-error">{error}</p></div> : <div class="dash-grid">
+      <div class="dash-col">
+        {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date)} heading="today's daily leaderboard" decimals={decimals} />}
+        <Leaderboard panel board={pairBoard(F, T)} heading="pair leaderboard" decimals={decimals} />
+        <Section title="your runs" aside={mine.length ? <span>{plural(mine.length, "attempt")}</span> : undefined}>
+          <div class="panel">
+            {mine.length === 0 ? <p class="leaderboard-empty">You haven't played this pair yet.</p> : <>
+              <dl class="stat-grid stat-grid-tight">
+                <div class="stat-hero"><dt>best</dt><dd>{best ? `${formatTime(best.timeMs, decimals)}s` : "—"}{best && legacyRuns.has(best.id) ? <small> legacy</small> : null}</dd></div>
+                <div><dt>median</dt><dd>{times.length ? `${formatTime(times[Math.floor(times.length / 2)], decimals)}s` : "—"}</dd></div>
+                <div><dt>fewest clicks</dt><dd>{finished.length ? Math.min(...finished.map((run) => run.steps.length - 1)) : "—"}</dd></div>
+                <div><dt>reached</dt><dd>{finished.length}/{mine.length}</dd></div>
+              </dl>
+              <div class="panel-rows">{mine.map((run) => <RunRow run={run} decimals={decimals} label={`${new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · ${run.mode}`} badge={best?.id === run.id && mine.length > 1 ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}</div>
+            </>}
+          </div>
+        </Section>
+      </div>
+      <div class="dash-col">
+        <Section title="the articles">
+          <div class="panel article-ends">
+            <div><span class="end-label">start</span><a href={wiki(F)} target="_blank" rel="noreferrer">{F}</a><p>{desc.from || " "}</p></div>
+            <div><span class="end-label">target</span><a class="end-target" href={wiki(T)} target="_blank" rel="noreferrer">{T}</a><p>{desc.to || " "}</p></div>
+          </div>
+        </Section>
+        <Section title="pair facts">
+          <dl class="panel fact-list">
+            <div><dt>links on the start page</dt><dd>{ends ? ends.from.links.length.toLocaleString() : loadingValue}</dd></div>
+            <div><dt>links on the target page</dt><dd>{ends ? ends.to.links.length.toLocaleString() : loadingValue}</dd></div>
+            <div><dt>start links straight to target</dt><dd>{ends ? (ends.from.links.includes(T) ? "yes" : "no") : loadingValue}</dd></div>
+            <div><dt>target links back</dt><dd>{ends ? (ends.to.links.includes(F) ? "yes" : "no") : loadingValue}</dd></div>
+          </dl>
+        </Section>
+        <Section title="shortest route">
+          <div class="panel">
+            {route.status === "done" && route.paths[0] ? <>
+              <p class="route-count"><strong>{plural(route.paths[0].length - 1, "click")}</strong><span>{plural(route.paths.length, "route")} this short</span></p>
+              <ol class="step-list step-list-compact">{route.paths[0].map((title, i) => <li class={i === route.paths[0].length - 1 ? "step-end" : i === 0 ? "step-start" : ""}><span class="step-n">{i === 0 ? "start" : i}</span><span class="step-title">{title}</span></li>)}</ol>
+              <a class="panel-link" href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(F)}&target=${encodeURIComponent(T)}`} target="_blank" rel="noreferrer">see every route on Six Degrees of Wikipedia</a>
+            </> : route.status === "done" ? <p class="leaderboard-empty">No route found.</p> : <>
+              <p class="leaderboard-empty">{route.status === "failed" ? "Six Degrees of Wikipedia didn't answer." : "Look up the fewest clicks this pair can be done in. Spoilers."}</p>
+              <button class="settings-action" disabled={route.status === "loading" || !ends} onClick={() => void findRoute()}>{route.status === "loading" ? "finding…" : route.status === "failed" ? "try again" : "find the shortest route"}</button>
+            </>}
+          </div>
+        </Section>
+      </div>
+    </div>}
+  </main>;
 }
 
 type RouteEdge = { from: string; to: string; kind: "yours" | "shortcut" | "optimal"; saves?: number; fromIndex?: number; toIndex?: number };
@@ -617,12 +997,9 @@ function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run; legac
   async function lookup() {
     setStatus("loading");
     try {
-      const response = await fetch("https://api.sixdegreesofwikipedia.com/paths", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: yourTitles[0], target: yourTitles[yourTitles.length - 1] }) });
-      if (!response.ok) throw new Error("lookup failed");
-      const data = await response.json() as { paths: number[][]; pages: Record<string, { title: string }> };
-      const paths = data.paths.map((path) => path.map((id) => data.pages[id]?.title ?? ""));
+      const paths = await shortestPaths(yourTitles[0], yourTitles[yourTitles.length - 1]);
       setOptimal(paths[0] ?? null);
-      setOptimalTotal(data.paths.length);
+      setOptimalTotal(paths.length);
       setStatus("done");
       try {
         const found: RouteEdge[] = [];
