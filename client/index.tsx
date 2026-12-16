@@ -13,7 +13,7 @@ type Page = "play" | "settings" | "about" | "profile";
 type Mode = "sprint" | "zen";
 type Outcome = "finished" | "quit" | "time" | "clicks";
 type Step = { title: string; at: number };
-type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string };
+type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string; legacy?: boolean };
 type PreparedPair = { from: string; to: string };
 const KEY = "wikisprint.lakebed.v1";
 const API = "https://en.wikipedia.org/w/api.php";
@@ -37,8 +37,16 @@ async function description(title: string) {
 const choose = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
 const pairSettingsKey = (settings: Settings) => JSON.stringify([settings.pool, settings.list, settings.listFor, settings.avoidDirect, settings.banned, settings.descriptions]);
 const readLocal = (): { runs: Run[]; settings: Settings } => {
-  try { const value = JSON.parse(localStorage.getItem(KEY) ?? "{}"); return { runs: Array.isArray(value.runs) ? value.runs : [], settings: cleanSettings(value.settings) }; }
-  catch { return { runs: [], settings: DEFAULTS }; }
+  try {
+    const value = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const runs: Run[] = Array.isArray(value.runs) ? value.runs : [];
+    try {
+      const stored = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? "{}") as Record<string, { broken?: boolean }>;
+      for (const run of runs) if (stored[run.id]?.broken) run.legacy = true;
+      localStorage.removeItem(LEGACY_KEY);
+    } catch {}
+    return { runs, settings: cleanSettings(value.settings) };
+  } catch { return { runs: [], settings: DEFAULTS }; }
 };
 const writeLocal = (runs: Run[], settings: Settings) => { try { localStorage.setItem(KEY, JSON.stringify({ runs: runs.slice(0, 500), settings })); } catch {} };
 const formatTime = (ms: number, decimals = 1) => (ms / 1000).toFixed(decimals);
@@ -69,15 +77,6 @@ function pbCandidates(runs: Run[]): Run[] {
   return [...best.entries()].filter(([key]) => (counts.get(key) ?? 0) >= 2).map(([, run]) => run);
 }
 const LEGACY_KEY = "wikisprint.legacy.v1";
-const LEGACY_TTL = 24 * 60 * 60 * 1000;
-type LegacyVerdict = { broken: boolean; at: number };
-function readLegacyStore(): Record<string, LegacyVerdict> {
-  try { const value = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? "{}"); return value && typeof value === "object" ? value : {}; }
-  catch { return {}; }
-}
-function writeLegacyStore(store: Record<string, LegacyVerdict>) {
-  try { localStorage.setItem(LEGACY_KEY, JSON.stringify(store)); } catch {}
-}
 function seededRandom(seedText: string) {
   let state = 2166136261;
   for (let i = 0; i < seedText.length; i++) { state ^= seedText.charCodeAt(i); state = Math.imul(state, 16777619); }
@@ -158,6 +157,7 @@ export function App() {
   const saveRun = client.useMutation("saveRun");
   const saveSettings = client.useMutation("saveSettings");
   const clearCloudRuns = client.useMutation("clearRuns");
+  const setRunLegacy = client.useMutation("setRunLegacy");
   const [page, setPage] = useState<Page>("play");
   const [settings, setSettings] = useState<Settings>(saved.current.settings);
   const [runs, setRuns] = useState<Run[]>(saved.current.runs);
@@ -168,8 +168,8 @@ export function App() {
   const [phase, setPhase] = useState<"idle" | "running" | "done">("idle");
   const [article, setArticle] = useState<Article | null>(null);
   const [desc, setDesc] = useState({ from: "", to: "" });
-  const [legacyVerdicts, setLegacyVerdicts] = useState<Record<string, LegacyVerdict>>(readLegacyStore);
   const checkingLegacy = useRef<Set<string>>(new Set());
+  const pushedLegacy = useRef<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [noticeLeaving, setNoticeLeaving] = useState(false);
@@ -253,7 +253,7 @@ export function App() {
     const clear = window.setTimeout(() => setNotice(""), 4500);
     return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
   }, [notice]);
-  // Whenever runs change (load, cloud merge, a finished run), revalidate PB candidates whose verdict is stale.
+  // Whenever runs change (load, cloud merge, a finished run), check PB candidates the DB has not tagged.
   useEffect(() => { void ensureLegacyChecked(pbCandidates(runs)); }, [runs]);
   useEffect(() => {
     if (!cloud || identityLoaded.current) return;
@@ -429,11 +429,13 @@ export function App() {
     try { await navigator.clipboard.writeText(text); setNotice(message); }
     catch { setNotice(text); }
   }
-  async function ensureLegacyChecked(candidates: Run[], force = false) {
+  async function ensureLegacyChecked(candidates: Run[]) {
     for (const run of candidates) {
+      if (run.legacy) {
+        if (!pushedLegacy.current.has(run.id)) { pushedLegacy.current.add(run.id); void setRunLegacy(run.id).catch(() => {}); }
+        continue;
+      }
       if (checkingLegacy.current.has(run.id)) continue;
-      const verdict = readLegacyStore()[run.id];
-      if (!force && verdict && Date.now() - verdict.at < LEGACY_TTL) continue;
       checkingLegacy.current.add(run.id);
       let broken: boolean | null = null;
       for (let i = 0; i < run.steps.length - 1; i++) {
@@ -444,13 +446,12 @@ export function App() {
         broken = false;
       }
       checkingLegacy.current.delete(run.id);
-      if (broken === null) continue;
-      const next = { ...readLegacyStore(), [run.id]: { broken, at: Date.now() } };
-      writeLegacyStore(next);
-      setLegacyVerdicts(next);
+      if (!broken) continue;
+      setRuns((prev) => prev.map((candidate) => (candidate.id === run.id && !candidate.legacy ? { ...candidate, legacy: true } : candidate)));
+      void setRunLegacy(run.id).catch(() => {});
     }
   }
-  const legacyRuns = useMemo(() => new Set(Object.entries(legacyVerdicts).filter(([, verdict]) => verdict.broken).map(([id]) => id)), [legacyVerdicts]);
+  const legacyRuns = useMemo(() => new Set(runs.filter((run) => run.legacy).map((run) => run.id)), [runs]);
   async function start() {
     if (!pair.from || !pair.to || loading) return;
     setLoading(true);
@@ -565,7 +566,7 @@ export function App() {
       {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks{result.daily ? " · daily" : ""}</p>}
       {phase === "done" && result && <div class="result-actions"><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button></div>}
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}</p>}
-      {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run], true)} />}
+      {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run])} />}
       <section class="pair-picker" aria-label="Choose articles">
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>

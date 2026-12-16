@@ -44,6 +44,19 @@ export default capsule({
       if (rows.length >= 500) await ctx.db.runs.delete(rows.at(-1)!.id);
       await ctx.db.runs.insert({ ownerId: userId, runId, startedAt, payload });
     }),
+    setRunLegacy: mutation(async (ctx, runId: string) => {
+      const { userId } = ctx.auth.requireIdentity();
+      if (runId.length > 80) throw new Error("Invalid run data.");
+      const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
+      const row = rows.find((candidate) => candidate.runId === runId);
+      if (!row) return;
+      try {
+        const payload = JSON.parse(row.payload) as { legacy?: boolean };
+        if (payload.legacy) return;
+        payload.legacy = true;
+        await ctx.db.runs.update(row.id, { payload: JSON.stringify(payload) });
+      } catch { /* only ever written by our own client as JSON */ }
+    }),
     saveSettings: mutation(async (ctx, payload: string) => {
       const { userId } = ctx.auth.requireIdentity();
       if (payload.length > 64_000) throw new Error("Settings are too large.");
