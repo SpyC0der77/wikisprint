@@ -56,6 +56,28 @@ function dailyStreaks(runs: Run[]) {
   const alive = days.includes(dayKey()) || days.includes(dayKey(new Date(Date.now() - 86400000)));
   return { streak: alive ? current : 0, best };
 }
+function pbCandidates(runs: Run[]): Run[] {
+  const finished = runs.filter((run) => run.outcome === "finished");
+  const counts = new Map<string, number>();
+  const best = new Map<string, Run>();
+  for (const run of finished) {
+    const key = `${run.from}→${run.to}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const current = best.get(key);
+    if (!current || run.timeMs < current.timeMs) best.set(key, run);
+  }
+  return [...best.entries()].filter(([key]) => (counts.get(key) ?? 0) >= 2).map(([, run]) => run);
+}
+const LEGACY_KEY = "wikisprint.legacy.v1";
+const LEGACY_TTL = 24 * 60 * 60 * 1000;
+type LegacyVerdict = { broken: boolean; at: number };
+function readLegacyStore(): Record<string, LegacyVerdict> {
+  try { const value = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? "{}"); return value && typeof value === "object" ? value : {}; }
+  catch { return {}; }
+}
+function writeLegacyStore(store: Record<string, LegacyVerdict>) {
+  try { localStorage.setItem(LEGACY_KEY, JSON.stringify(store)); } catch {}
+}
 function seededRandom(seedText: string) {
   let state = 2166136261;
   for (let i = 0; i < seedText.length; i++) { state ^= seedText.charCodeAt(i); state = Math.imul(state, 16777619); }
@@ -146,8 +168,8 @@ export function App() {
   const [phase, setPhase] = useState<"idle" | "running" | "done">("idle");
   const [article, setArticle] = useState<Article | null>(null);
   const [desc, setDesc] = useState({ from: "", to: "" });
-  const [legacyRuns, setLegacyRuns] = useState<Set<string>>(new Set());
-  const checkedLegacy = useRef<Set<string>>(new Set());
+  const [legacyVerdicts, setLegacyVerdicts] = useState<Record<string, LegacyVerdict>>(readLegacyStore);
+  const checkingLegacy = useRef<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [noticeLeaving, setNoticeLeaving] = useState(false);
@@ -231,40 +253,8 @@ export function App() {
     const clear = window.setTimeout(() => setNotice(""), 4500);
     return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
   }, [notice]);
-  // A PB route is only beatable while every link it used still exists; Wikipedia edits can remove one.
-  useEffect(() => {
-    if (page !== "profile") return;
-    let active = true;
-    const finished = runs.filter((run) => run.outcome === "finished");
-    const counts = new Map<string, number>();
-    const best = new Map<string, Run>();
-    for (const run of finished) {
-      const key = `${run.from}→${run.to}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      const current = best.get(key);
-      if (!current || run.timeMs < current.timeMs) best.set(key, run);
-    }
-    const candidates = [...best.entries()]
-      .filter(([key]) => (counts.get(key) ?? 0) >= 2)
-      .map(([, run]) => run)
-      .filter((run) => !checkedLegacy.current.has(run.id));
-    if (!candidates.length) return;
-    void (async () => {
-      for (const run of candidates) {
-        let broken = false, unknown = false;
-        for (let i = 0; i < run.steps.length - 1; i++) {
-          try {
-            const article = cachedArticle(run.steps[i].title) ?? await loadArticle(run.steps[i].title);
-            if (!article.links.includes(run.steps[i + 1].title)) { broken = true; break; }
-          } catch { unknown = true; break; }
-        }
-        if (unknown) continue;
-        checkedLegacy.current.add(run.id);
-        if (active && broken) setLegacyRuns((prev) => new Set(prev).add(run.id));
-      }
-    })();
-    return () => { active = false; };
-  }, [page, runs]);
+  // Whenever runs change (load, cloud merge, a finished run), revalidate PB candidates whose verdict is stale.
+  useEffect(() => { void ensureLegacyChecked(pbCandidates(runs)); }, [runs]);
   useEffect(() => {
     if (!cloud || identityLoaded.current) return;
     identityLoaded.current = true;
@@ -439,6 +429,28 @@ export function App() {
     try { await navigator.clipboard.writeText(text); setNotice(message); }
     catch { setNotice(text); }
   }
+  async function ensureLegacyChecked(candidates: Run[], force = false) {
+    for (const run of candidates) {
+      if (checkingLegacy.current.has(run.id)) continue;
+      const verdict = readLegacyStore()[run.id];
+      if (!force && verdict && Date.now() - verdict.at < LEGACY_TTL) continue;
+      checkingLegacy.current.add(run.id);
+      let broken: boolean | null = null;
+      for (let i = 0; i < run.steps.length - 1; i++) {
+        try {
+          const article = cachedArticle(run.steps[i].title) ?? await loadArticle(run.steps[i].title);
+          if (!article.links.includes(run.steps[i + 1].title)) { broken = true; break; }
+        } catch { broken = null; break; }
+        broken = false;
+      }
+      checkingLegacy.current.delete(run.id);
+      if (broken === null) continue;
+      const next = { ...readLegacyStore(), [run.id]: { broken, at: Date.now() } };
+      writeLegacyStore(next);
+      setLegacyVerdicts(next);
+    }
+  }
+  const legacyRuns = useMemo(() => new Set(Object.entries(legacyVerdicts).filter(([, verdict]) => verdict.broken).map(([id]) => id)), [legacyVerdicts]);
   async function start() {
     if (!pair.from || !pair.to || loading) return;
     setLoading(true);
@@ -553,7 +565,7 @@ export function App() {
       {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks{result.daily ? " · daily" : ""}</p>}
       {phase === "done" && result && <div class="result-actions"><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button></div>}
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}</p>}
-      {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result}/>}
+      {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run], true)} />}
       <section class="pair-picker" aria-label="Choose articles">
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
@@ -581,7 +593,7 @@ function runBar(settings: Settings, pair: { from: string; to: string }, steps: S
 
 type RouteEdge = { from: string; to: string; kind: "yours" | "shortcut" | "optimal"; saves?: number; fromIndex?: number; toIndex?: number };
 
-function RouteGraph({ result }: { result: Run }) {
+function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run; legacyBroken: boolean; ensureLegacy: (run: Run) => void }) {
   const [status, setStatus] = useState<"idle" | "loading" | "failed" | "done">("idle");
   const [optimal, setOptimal] = useState<string[] | null>(null);
   const [optimalTotal, setOptimalTotal] = useState(0);
@@ -617,6 +629,7 @@ function RouteGraph({ result }: { result: Run }) {
     } catch { setStatus("failed"); }
   }
 
+  useEffect(() => { ensureLegacy(result); }, [result.id]);
   useEffect(() => {
     if (!selected) { setInspectorState("idle"); return; }
     let active = true;
@@ -656,7 +669,7 @@ function RouteGraph({ result }: { result: Run }) {
     </g>;
   };
   return <section class="route-graph-wrap" aria-label="Your route compared with the shortest route">
-    <p class="route-summary">optimal was <strong>{optClicks} {optClicks === 1 ? "click" : "clicks"}</strong> · you took {yourClicks} {yourClicks === 1 ? "click" : "clicks"}{diff > 0 ? ` · ${diff} extra` : diff < 0 ? " · you beat the known best" : " · you matched the optimal route"}{shortcuts.length ? ` · ${shortcuts.length} ${shortcuts.length === 1 ? "shortcut" : "shortcuts"} missed` : ""}</p>
+    <p class="route-summary">optimal was <strong>{optClicks} {optClicks === 1 ? "click" : "clicks"}</strong> · you took {yourClicks} {yourClicks === 1 ? "click" : "clicks"}{diff > 0 ? ` · ${diff} extra` : diff < 0 ? " · you beat the known best" : " · you matched the optimal route"}{shortcuts.length ? ` · ${shortcuts.length} ${shortcuts.length === 1 ? "shortcut" : "shortcuts"} missed` : ""}{legacyBroken ? " · this route no longer exists" : ""}</p>
     <div class={`route-scroll${selected ? " has-selection" : ""}`}>
       <div class="route-canvas" style={{ width: `${Math.max(100, cols * 15)}%` }}>
         <svg viewBox="0 0 1000 220" preserveAspectRatio="none" aria-hidden="true">
