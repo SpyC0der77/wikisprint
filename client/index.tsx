@@ -13,7 +13,7 @@ type Page = "play" | "settings" | "about" | "profile";
 type Mode = "sprint" | "zen";
 type Outcome = "finished" | "quit" | "time" | "clicks";
 type Step = { title: string; at: number };
-type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string; legacy?: boolean };
+type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string; legacy?: boolean; legacyAt?: number };
 type PreparedPair = { from: string; to: string };
 const KEY = "wikisprint.lakebed.v1";
 const API = "https://en.wikipedia.org/w/api.php";
@@ -41,8 +41,12 @@ const readLocal = (): { runs: Run[]; settings: Settings } => {
     const value = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     const runs: Run[] = Array.isArray(value.runs) ? value.runs : [];
     try {
-      const stored = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? "{}") as Record<string, { broken?: boolean }>;
-      for (const run of runs) if (stored[run.id]?.broken) run.legacy = true;
+      const stored = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? "{}") as Record<string, { broken?: boolean; at?: number }>;
+      for (const run of runs) {
+        const verdict = stored[run.id];
+        if (verdict?.broken) run.legacy = true;
+        if (typeof verdict?.at === "number") run.legacyAt = verdict.at;
+      }
       localStorage.removeItem(LEGACY_KEY);
     } catch {}
     return { runs, settings: cleanSettings(value.settings) };
@@ -77,6 +81,7 @@ function pbCandidates(runs: Run[]): Run[] {
   return [...best.entries()].filter(([key]) => (counts.get(key) ?? 0) >= 2).map(([, run]) => run);
 }
 const LEGACY_KEY = "wikisprint.legacy.v1";
+const LEGACY_TTL = 3 * 24 * 60 * 60 * 1000;
 function seededRandom(seedText: string) {
   let state = 2166136261;
   for (let i = 0; i < seedText.length; i++) { state ^= seedText.charCodeAt(i); state = Math.imul(state, 16777619); }
@@ -253,7 +258,7 @@ export function App() {
     const clear = window.setTimeout(() => setNotice(""), 4500);
     return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
   }, [notice]);
-  // Whenever runs change (load, cloud merge, a finished run), check PB candidates the DB has not tagged.
+  // Whenever runs change (load, cloud merge, a finished run), recheck PB candidates whose verdict is stale.
   useEffect(() => { void ensureLegacyChecked(pbCandidates(runs)); }, [runs]);
   useEffect(() => {
     if (!cloud || identityLoaded.current) return;
@@ -431,11 +436,12 @@ export function App() {
   }
   async function ensureLegacyChecked(candidates: Run[]) {
     for (const run of candidates) {
-      if (run.legacy) {
-        if (!pushedLegacy.current.has(run.id)) { pushedLegacy.current.add(run.id); void setRunLegacy(run.id).catch(() => {}); }
+      if (checkingLegacy.current.has(run.id)) continue;
+      const fresh = typeof run.legacyAt === "number" && Date.now() - run.legacyAt < LEGACY_TTL;
+      if (fresh) {
+        if (!pushedLegacy.current.has(run.id)) { pushedLegacy.current.add(run.id); void setRunLegacy(run.id, !!run.legacy, run.legacyAt as number).catch(() => {}); }
         continue;
       }
-      if (checkingLegacy.current.has(run.id)) continue;
       checkingLegacy.current.add(run.id);
       let broken: boolean | null = null;
       for (let i = 0; i < run.steps.length - 1; i++) {
@@ -446,9 +452,10 @@ export function App() {
         broken = false;
       }
       checkingLegacy.current.delete(run.id);
-      if (!broken) continue;
-      setRuns((prev) => prev.map((candidate) => (candidate.id === run.id && !candidate.legacy ? { ...candidate, legacy: true } : candidate)));
-      void setRunLegacy(run.id).catch(() => {});
+      if (broken === null) continue;
+      const at = Date.now();
+      setRuns((prev) => prev.map((candidate) => (candidate.id === run.id ? { ...candidate, legacy: broken ? true : undefined, legacyAt: at } : candidate)));
+      void setRunLegacy(run.id, broken, at).catch(() => {});
     }
   }
   const legacyRuns = useMemo(() => new Set(runs.filter((run) => run.legacy).map((run) => run.id)), [runs]);
