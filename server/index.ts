@@ -1,5 +1,6 @@
 import { capsule, endpoint, json, mutation, number, query, string, table, userId, type QueryServerContext, type ServerContext } from "lakebed/server";
 import popular from "../lib/popular.json";
+import { BUDGETS, DAILY_WRITES, type Budget } from "../shared/budget";
 import { RACE_CODE_RE, RACE_COUNTDOWN_MS, RACE_MAX_PLAYERS, dailyCandidates, dayKey } from "../shared/daily";
 
 /** How far a claimed time may undercut the server's own clock (network latency both ways, plus margin). */
@@ -49,8 +50,9 @@ function parseRun(payload: string): ParsedRun | null {
   };
 }
 
-/** Most runs importRuns takes per call; the client splits bigger uploads. */
-const IMPORT_BATCH = 100;
+/** Most runs one sync call takes; the client splits bigger uploads. */
+const SYNC_RUNS = 100;
+const DAY_MS = 86_400_000;
 
 const rulesPrefix = (rules: string) => (rules === "classic" ? "" : `${rules}/`);
 
@@ -182,16 +184,6 @@ async function storedDaily(ctx: ReadCtx, date: string) {
   return ctx.db.dailies.withIndex("by_date", (q: any) => q.eq("date", date)).first();
 }
 
-/** Returns the day's pair, computing and storing it the first time a run needs it, so it never shifts later. */
-async function ensureDaily(ctx: Ctx, date: string) {
-  const existing = await storedDaily(ctx, date);
-  if (existing) return existing;
-  const computed = await computeDaily(date);
-  if (!computed) return null;
-  await ctx.db.dailies.insert({ date, from: computed.from, to: computed.to });
-  return { date, ...computed };
-}
-
 async function recordScore(ctx: Ctx, ownerId: string, name: string, board: string, runId: string, timeMs: number, clicks: number) {
   const existing = await ctx.db.scores.withIndex("by_owner_board", (q: any) => q.eq("ownerId", ownerId).eq("board", board)).first();
   if (!existing) {
@@ -203,46 +195,102 @@ async function recordScore(ctx: Ctx, ownerId: string, name: string, board: strin
   }
 }
 
-type Ranking = { ranked: boolean; reason?: string; daily?: boolean };
 type RaceView = {
   code: string; from: string; to: string; rules: string; startsAt: number | null; isHost: boolean; joined: boolean;
   racers: { name: string; clicks: number; current: string; status: string; finishMs: number | null; host: boolean; me: boolean }[];
 };
 
-/** Decides whether a finished run goes on the boards, and which ones. Never throws. */
 function useContact(ctx: ReadCtx) {
   const contact = (ctx.env.WIKISPRINT_CONTACT ?? "").trim().slice(0, 200);
   userAgent = contact ? `wikisprint/1.0 (${contact}; leaderboard verification)` : "wikisprint/1.0 (leaderboard verification)";
 }
 
-async function rankRun(ctx: Ctx, ownerId: string, name: string, runId: string, run: ParsedRun): Promise<Ranking> {
+type Judgement = { ranked: boolean; reason?: string; daily: boolean; boards: string[] };
+
+/**
+ * Decides whether a finished run goes on the boards, and which ones. It only reads, so it runs in a read-only
+ * endpoint at the moment a run finishes (when its time can still be checked against the server clock) and costs
+ * no write. Never throws.
+ */
+async function judgeRun(ctx: ReadCtx, ownerId: string, run: ParsedRun): Promise<Judgement> {
   useContact(ctx);
-  if (run.outcome !== "finished" || run.steps.length < 2) return { ranked: false, reason: "Only finished runs are ranked." };
+  const no = (reason: string): Judgement => ({ ranked: false, reason, daily: false, boards: [] });
+  if (run.outcome !== "finished" || run.steps.length < 2) return no("Only finished runs are ranked.");
   const from = run.steps[0].title, to = run.steps[run.steps.length - 1].title;
-  if (from === to) return { ranked: false, reason: "Start and target are the same." };
+  if (from === to) return no("Start and target are the same.");
   const now = Date.now();
 
   // Timing: the run started no earlier than the signed server time, so it cannot have taken less than this.
   const secret = await readSecret(ctx);
-  if (!secret || !run.start) return { ranked: false, reason: "This run has no server start time, so it isn't ranked." };
-  if ((await startToken(secret, ownerId, run.start.at)) !== run.start.token) return { ranked: false, reason: "This run's start time didn't check out." };
-  if (run.start.at > now) return { ranked: false, reason: "This run's start time is in the future." };
-  if (run.timeMs < now - run.start.at - SLACK_MS) return { ranked: false, reason: "This run reached the server too late to be ranked." };
+  if (!secret || !run.start) return no("This run has no server start time, so it isn't ranked.");
+  if ((await startToken(secret, ownerId, run.start.at)) !== run.start.token) return no("This run's start time didn't check out.");
+  if (run.start.at > now) return no("This run's start time is in the future.");
+  if (run.timeMs < now - run.start.at - SLACK_MS) return no("This run reached the server too late to be ranked.");
 
   // Route: every click must be a real link.
-  const verdict = await verifyRoute(run.steps);
-  if (verdict === "bad") return { ranked: false, reason: "Part of this route isn't a link on Wikipedia, so it isn't ranked." };
+  if ((await verifyRoute(run.steps)) === "bad") return no("Part of this route isn't a link on Wikipedia, so it isn't ranked.");
 
   const boards = [`${rulesPrefix(run.rules)}pair:${from}|${to}`];
   let daily = false;
   if (run.daily && (run.daily === dayKey(run.start.at) || run.daily === dayKey(now))) {
-    const pair = await ensureDaily(ctx, run.daily);
+    const pair = (await storedDaily(ctx, run.daily)) ?? (await computeDaily(run.daily));
     if (pair && pair.from === from && pair.to === to) { boards.push(`${rulesPrefix(run.rules)}daily:${run.daily}`); daily = true; }
   }
-  for (const board of boards) {
-    try { await recordScore(ctx, ownerId, name, board, runId, run.timeMs, run.steps.length - 1); } catch { /* the run itself is saved; the board entry is best effort */ }
-  }
-  return { ranked: true, daily };
+  return { ranked: true, daily, boards };
+}
+
+async function sha256(text: string) {
+  return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+}
+
+/** What a finish token signs: this player's exact run, and the boards it earned. sync records only what it names. */
+const finishMessage = (ownerId: string, runId: string, payloadHash: string, boards: string[]) => `finish|${ownerId}|${runId}|${payloadHash}|${boards.join("\n")}`;
+
+// ---------- write budget ----------
+
+const USAGE_SHARDS = 8;
+
+/** Counts one write toward today's total, and the player toward today's players. Every mutation calls this first. */
+async function countWrite(ctx: Ctx, ownerId: string) {
+  const date = dayKey();
+  // Several rows per day, picked at random, so simultaneous writes rarely wait on the same row.
+  const shard = Math.floor(Math.random() * USAGE_SHARDS);
+  const row = await ctx.db.usage.withIndex("by_date_shard", (q: any) => q.eq("date", date).eq("shard", shard)).first();
+  if (row) await ctx.db.usage.update(row.id, { writes: row.writes + 1 });
+  else await ctx.db.usage.insert({ date, shard, writes: 1 });
+  if (await ctx.db.seen.withIndex("by_date_owner", (q: any) => q.eq("date", date).eq("ownerId", ownerId)).first()) return;
+  await ctx.db.seen.insert({ date, ownerId });
+  // A player's first write of the day also clears out a few rows older than the budget looks back.
+  const cutoff = dayKey(Date.now() - 3 * DAY_MS);
+  for (const old of await ctx.db.seen.withIndex("by_date_owner", (q: any) => q.lt("date", cutoff)).take(20)) await ctx.db.seen.delete(old.id);
+  for (const old of await ctx.db.usage.withIndex("by_date_shard", (q: any) => q.lt("date", cutoff)).take(20)) await ctx.db.usage.delete(old.id);
+}
+
+/**
+ * Picks a budget level by projecting today's writes from today's pace and players so far, and from the two days
+ * before. Close to the daily cap, clients save less often and races stop sending progress.
+ */
+async function readBudget(ctx: ReadCtx): Promise<Budget> {
+  const now = Date.now();
+  const days = await Promise.all([0, 1, 2].map(async (back) => {
+    const date = dayKey(now - back * DAY_MS);
+    const shards = await ctx.db.usage.withIndex("by_date_shard", (q: any) => q.eq("date", date)).take(USAGE_SHARDS);
+    const players: number = await ctx.db.seen.withIndex("by_date_owner", (q: any) => q.eq("date", date)).count();
+    return { writes: shards.reduce((sum: number, row: { writes: number }) => sum + row.writes, 0) as number, players };
+  }));
+  const [today, ...before] = days;
+  const past = before.filter((day) => day.writes > 0);
+  const pastWrites = past.reduce((sum, day) => sum + day.writes, 0);
+  const pastPlayers = past.reduce((sum, day) => sum + day.players, 0);
+  // Pace from the first hours of a UTC day is noisy, so treat the day as at least a quarter gone.
+  const gone = Math.max((now % DAY_MS) / DAY_MS, 0.25);
+  const perPlayer = today.players > 0 ? today.writes / today.players : pastPlayers > 0 ? pastWrites / pastPlayers : 3;
+  const players = Math.max(today.players / gone, past.length ? pastPlayers / past.length : 0);
+  const projected = Math.max(today.writes / gone, past.length ? pastWrites / past.length : 0, players * perPlayer);
+  const left = DAILY_WRITES - today.writes;
+  if (projected < DAILY_WRITES * 0.5 && left > DAILY_WRITES * 0.5) return BUDGETS.easy;
+  if (projected < DAILY_WRITES * 0.85 && left > DAILY_WRITES * 0.15) return BUDGETS.busy;
+  return BUDGETS.tight;
 }
 
 function newRaceCode() {
@@ -343,6 +391,16 @@ export default capsule({
     })
       .index("by_code", ["code"])
       .index("by_code_owner", ["code", "ownerId"]),
+    // Today's write count, split over a few rows (see countWrite), and who wrote: the budget reads both.
+    usage: table({
+      date: string(),
+      shard: number(),
+      writes: number(),
+    }).index("by_date_shard", ["date", "shard"]),
+    seen: table({
+      date: string(),
+      ownerId: string(),
+    }).index("by_date_owner", ["date", "ownerId"]),
   },
   endpoints: {
     // Read-only, so it costs a request but no mutation quota. Gives clients the server clock (for race countdowns)
@@ -355,7 +413,7 @@ export default capsule({
         const secret = await readSecret(ctx);
         if (secret) token = await startToken(secret, userId, now);
       } catch { /* no session: clock only */ }
-      return json({ now, token });
+      return json({ now, token, budget: await readBudget(ctx) });
     }),
     daily: endpoint({ method: "GET", path: "/api/daily", readOnly: true }, async (ctx, req) => {
       const date = req.query.get("date") ?? "";
@@ -366,6 +424,36 @@ export default capsule({
       const computed = await computeDaily(date);
       if (!computed) return json({ error: "Wikipedia didn't answer." }, { status: 503 });
       return json({ date, ...computed, stored: false });
+    }),
+    // Judges a run the moment it finishes, without writing. A ranked run gets a finish token, and the client saves it
+    // later with other things in one sync call; "urgent" asks for that to be soon, because a board someone can see
+    // changes.
+    check: endpoint({ method: "POST", path: "/api/check", readOnly: true }, async (ctx, req) => {
+      let userId: string;
+      try { userId = ctx.auth.requireIdentity().userId; } catch { return json({ error: "no session" }, { status: 401 }); }
+      const body = await req.json<{ runId?: unknown; payload?: unknown }>().catch(() => null);
+      const runId = body?.runId, payload = body?.payload;
+      if (typeof runId !== "string" || runId.length > 80 || typeof payload !== "string" || payload.length > 64_000) return json({ error: "bad run" }, { status: 400 });
+      const run = parseRun(payload);
+      const budget = await readBudget(ctx);
+      if (!run) return json({ ranked: false, reason: "This run couldn't be read.", budget });
+      const judged = await judgeRun(ctx, userId, run);
+      const secret = await readSecret(ctx);
+      if (!judged.ranked || !secret) return json({ ranked: false, reason: judged.reason, budget });
+      const finish = await sign(secret, finishMessage(userId, runId, await sha256(payload), judged.boards));
+      const places = [];
+      let urgent = false;
+      for (const board of judged.boards) {
+        const best = await ctx.db.scores.withIndex("by_owner_board", (q) => q.eq("ownerId", userId).eq("board", board)).first();
+        const improves = !best || run.timeMs < (best.timeMs as number);
+        const faster = await ctx.db.scores.withIndex("by_board_time", (q) => q.eq("board", board).lt("timeMs", run.timeMs)).count();
+        const total = (await ctx.db.scores.withIndex("by_board_time", (q) => q.eq("board", board)).count()) + (best ? 0 : 1);
+        const rank = faster + 1;
+        // Boards show their top 10, and the daily board is the one most people look at.
+        if (improves && (rank <= 10 || board.includes("daily:"))) urgent = true;
+        places.push({ board, rank: improves ? rank : null, total, improves });
+      }
+      return json({ ranked: true, daily: judged.daily, boards: judged.boards, finish, places, urgent, budget });
     }),
   },
   queries: {
@@ -417,78 +505,87 @@ export default capsule({
     }),
   },
   mutations: {
-    saveRun: mutation(async (ctx, runId: string, startedAt: number, payload: string): Promise<Ranking | null> => {
+    /**
+     * Everything a player's device saves, sent together to spare the deploy's daily writes: runs the server lacks
+     * (each with a finish token if it was ranked at its finish), checked-route verdicts, and settings.
+     */
+    sync: mutation(async (ctx, batch: string): Promise<{ saved: number }> => {
       const identity = ctx.auth.requireIdentity();
       const { userId } = identity;
-      if (runId.length > 80 || payload.length > 64_000 || !Number.isFinite(startedAt)) throw new Error("Invalid run data.");
+      if (batch.length > 600_000) throw new Error("Too much to save at once.");
+      let data: { runs?: unknown; verdicts?: unknown; settings?: unknown };
+      try { data = JSON.parse(batch); } catch { throw new Error("Invalid sync data."); }
+      const items = Array.isArray(data?.runs) ? data.runs as Record<string, unknown>[] : [];
+      const verdicts = Array.isArray(data?.verdicts) ? data.verdicts as Record<string, unknown>[] : [];
+      if (items.length > SYNC_RUNS || verdicts.length > 200) throw new Error("Too much to save at once.");
+      await countWrite(ctx, userId);
       await ensureSecret(ctx);
+      const secret = await readSecret(ctx);
+      const name = playerName(identity);
       const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
-      if (rows.some((row) => row.runId === runId)) return null;
-      if (rows.length >= 500) await ctx.db.runs.delete(rows.at(-1)!.id);
-      await ctx.db.runs.insert({ ownerId: userId, runId, startedAt, payload });
-      const run = parseRun(payload);
-      if (!run || run.outcome !== "finished") return null;
-      return rankRun(ctx, userId, playerName(identity), runId, run);
-    }),
-    /** Uploads runs saved on this device that the server doesn't have, in one write. Imported runs are never ranked. */
-    importRuns: mutation(async (ctx, batch: string): Promise<number> => {
-      const { userId } = ctx.auth.requireIdentity();
-      if (batch.length > 512_000) throw new Error("Too many runs at once.");
-      let items: unknown;
-      try { items = JSON.parse(batch); } catch { throw new Error("Invalid run data."); }
-      if (!Array.isArray(items) || items.length > IMPORT_BATCH) throw new Error("Invalid run data.");
-      const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
-      const have = new Set(rows.map((row) => row.runId));
+      const byRunId = new Map(rows.map((row) => [row.runId, row]));
       const kept = rows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
-      let added = 0;
-      for (const item of items as { runId?: unknown; startedAt?: unknown; payload?: unknown }[]) {
-        const { runId, startedAt, payload } = item ?? {};
-        if (typeof runId !== "string" || runId.length > 80 || have.has(runId)) continue;
+      let saved = 0;
+      for (const item of items) {
+        const { runId, startedAt, payload, finish, boards } = item ?? {};
+        if (typeof runId !== "string" || runId.length > 80) continue;
         if (typeof startedAt !== "number" || !Number.isFinite(startedAt) || typeof payload !== "string" || payload.length > 64_000) continue;
-        have.add(runId);
-        const row = await ctx.db.runs.insert({ ownerId: userId, runId, startedAt, payload });
-        kept.push({ id: row.id, startedAt });
-        added++;
+        if (!byRunId.has(runId)) {
+          const row = await ctx.db.runs.insert({ ownerId: userId, runId, startedAt, payload });
+          byRunId.set(runId, row);
+          kept.push({ id: row.id, startedAt });
+          saved++;
+        }
+        // Only a run judged at its finish goes on boards, and only the boards its token names.
+        if (!secret || typeof finish !== "string" || !Array.isArray(boards) || boards.length > 4) continue;
+        if (!boards.every((board): board is string => typeof board === "string" && board.length <= 700)) continue;
+        if ((await sign(secret, finishMessage(userId, runId, await sha256(payload), boards))) !== finish) continue;
+        const run = parseRun(payload);
+        if (!run) continue;
+        for (const board of boards) {
+          try { await recordScore(ctx, userId, name, board, runId, run.timeMs, run.steps.length - 1); } catch { /* the run itself is saved */ }
+          // The first ranked daily run of a day fixes that day's pair, so it can't shift if Wikipedia changes later.
+          const daily = /^(?:[a-z]+\/)?daily:(\d{4}-\d{2}-\d{2})$/.exec(board);
+          if (daily && !(await storedDaily(ctx, daily[1]))) await ctx.db.dailies.insert({ date: daily[1], from: run.steps[0].title, to: run.steps[run.steps.length - 1].title });
+        }
       }
-      // Keep the newest 500, as saveRun does.
+      // Keep each player's newest 500 runs.
       if (kept.length > 500) {
         kept.sort((a, b) => b.startedAt - a.startedAt);
-        for (const old of kept.slice(500)) await ctx.db.runs.delete(old.id);
+        for (const old of kept.slice(500)) { await ctx.db.runs.delete(old.id); }
       }
-      return added;
-    }),
-    setRunLegacy: mutation(async (ctx, runId: string, broken: boolean, at: number) => {
-      const { userId } = ctx.auth.requireIdentity();
-      if (runId.length > 80 || !Number.isFinite(at) || at <= 0) throw new Error("Invalid run data.");
-      const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
-      const row = rows.find((candidate) => candidate.runId === runId);
-      if (!row) return;
-      try {
-        const payload = JSON.parse(row.payload) as { legacy?: boolean; legacyAt?: number };
-        if (typeof payload.legacyAt === "number" && payload.legacyAt >= at) return;
-        payload.legacyAt = at;
-        if (broken) payload.legacy = true;
-        else delete payload.legacy;
-        await ctx.db.runs.update(row.id, { payload: JSON.stringify(payload) });
-        if (broken) {
-          const scoreRows = await ctx.db.scores.withIndex("by_run", (q) => q.eq("runId", runId)).take(10);
-          for (const score of scoreRows) await ctx.db.scores.delete(score.id);
+      for (const verdict of verdicts) {
+        const { runId, broken, at } = verdict ?? {};
+        if (typeof runId !== "string" || typeof broken !== "boolean" || typeof at !== "number" || !Number.isFinite(at) || at <= 0) continue;
+        const row = byRunId.get(runId);
+        if (!row) continue;
+        try {
+          const payload = JSON.parse(row.payload) as { legacy?: boolean; legacyAt?: number };
+          if (typeof payload.legacyAt === "number" && payload.legacyAt >= at) continue;
+          payload.legacyAt = at;
+          if (broken) payload.legacy = true;
+          else delete payload.legacy;
+          await ctx.db.runs.update(row.id, { payload: JSON.stringify(payload) });
+          if (broken) {
+            const scoreRows = await ctx.db.scores.withIndex("by_run", (q) => q.eq("runId", runId)).take(10);
+            for (const score of scoreRows) await ctx.db.scores.delete(score.id);
+          }
+        } catch { /* only ever written by our own client as JSON */ }
+      }
+      if (typeof data.settings === "string" && data.settings.length <= 64_000) {
+        const settingsRows = await ctx.db.settings.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(20);
+        if (settingsRows.length) {
+          await ctx.db.settings.update(settingsRows[0].id, { payload: data.settings });
+          for (const duplicate of settingsRows.slice(1)) await ctx.db.settings.delete(duplicate.id);
+        } else {
+          await ctx.db.settings.insert({ ownerId: userId, payload: data.settings });
         }
-      } catch { /* only ever written by our own client as JSON */ }
-    }),
-    saveSettings: mutation(async (ctx, payload: string) => {
-      const { userId } = ctx.auth.requireIdentity();
-      if (payload.length > 64_000) throw new Error("Settings are too large.");
-      const rows = await ctx.db.settings.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(20);
-      if (rows.length) {
-        await ctx.db.settings.update(rows[0].id, { payload });
-        for (const duplicate of rows.slice(1)) await ctx.db.settings.delete(duplicate.id);
-      } else {
-        await ctx.db.settings.insert({ ownerId: userId, payload });
       }
+      return { saved };
     }),
     clearRuns: mutation(async (ctx) => {
       const { userId } = ctx.auth.requireIdentity();
+      await countWrite(ctx, userId);
       const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
       for (const row of rows) await ctx.db.runs.delete(row.id);
       const scoreRows = await ctx.db.scores.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(1000);
@@ -499,6 +596,7 @@ export default capsule({
 
     createRace: mutation(async (ctx, from: string, to: string, rules: string): Promise<string> => {
       const identity = ctx.auth.requireIdentity();
+      await countWrite(ctx, identity.userId);
       from = from.trim(); to = to.trim();
       if (!from || !to || from.length > 300 || to.length > 300 || from === to) throw new Error("Choose two different articles.");
       if (rules !== "classic" && rules !== "nofind" && rules !== "links") throw new Error("Unknown mode.");
@@ -514,6 +612,7 @@ export default capsule({
     }),
     joinRace: mutation(async (ctx, code: string) => {
       const identity = ctx.auth.requireIdentity();
+      await countWrite(ctx, identity.userId);
       const race = await raceByCode(ctx, code);
       if (!race) throw new Error("That race doesn't exist.");
       if (await racerFor(ctx, code, identity.userId)) return;
@@ -524,6 +623,7 @@ export default capsule({
     }),
     leaveRace: mutation(async (ctx, code: string) => {
       const { userId } = ctx.auth.requireIdentity();
+      await countWrite(ctx, userId);
       const race = await raceByCode(ctx, code);
       if (!race) return;
       const racer = await racerFor(ctx, code, userId);
@@ -537,6 +637,7 @@ export default capsule({
     }),
     startRace: mutation(async (ctx, code: string): Promise<number> => {
       const { userId } = ctx.auth.requireIdentity();
+      await countWrite(ctx, userId);
       const race = await raceByCode(ctx, code);
       if (!race) throw new Error("That race doesn't exist.");
       if (race.hostId !== userId) throw new Error("Only the host can start the race.");
@@ -547,6 +648,7 @@ export default capsule({
     }),
     raceProgress: mutation(async (ctx, code: string, clicks: number, current: string) => {
       const { userId } = ctx.auth.requireIdentity();
+      await countWrite(ctx, userId);
       if (!Number.isFinite(clicks) || clicks < 0 || clicks > 1000 || current.length > 300) return;
       const race = await raceByCode(ctx, code);
       if (!race?.startsAt || Date.now() < race.startsAt) return;
@@ -556,6 +658,7 @@ export default capsule({
     }),
     raceFinish: mutation(async (ctx, code: string, outcome: string, payload: string): Promise<{ status: string }> => {
       const { userId } = ctx.auth.requireIdentity();
+      await countWrite(ctx, userId);
       if (payload.length > 64_000) throw new Error("Invalid run data.");
       const race = await raceByCode(ctx, code);
       if (!race?.startsAt) return { status: "racing" };

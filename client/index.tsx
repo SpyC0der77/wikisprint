@@ -1,10 +1,11 @@
-import { SignInWithGoogle, createClient, getIdentity, signOut, useAuth } from "lakebed/client";
+import { SignInWithGoogle, createClient, signOut, useAuth } from "lakebed/client";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type app from "../server/index";
 import popular from "../lib/popular.json";
 import { THEMES } from "../shared/themes";
-import { RACE_CODE_RE, RACE_PROGRESS_GAP_MS, dailyCandidates } from "../shared/daily";
+import { RACE_CODE_RE, dailyCandidates } from "../shared/daily";
+import { checkRun, createOutbox, currentBudget, identityHeaders, noteBudget } from "./sync";
 import { RaceHud, RacePage, raceStyles } from "./race";
 import { styles } from "./style";
 import { ARTICLE_FONTS, DEFAULTS, UI_FONTS, cleanSettings, type Settings } from "./settings-data";
@@ -106,16 +107,16 @@ export const getServerOffset = () => serverOffset;
 /** Server time plus a signed start token. The server ranks a run only if it carries one, and never as faster than its own clock. */
 export async function serverStamp(): Promise<{ now: number; token: string | null; offset: number } | null> {
   try {
-    const identity = getIdentity();
     const t0 = Date.now();
     const response = await Promise.race([
-      fetch("/api/clock", { headers: identity.token ? { "X-Lakebed-Token": identity.token } : {}, cache: "no-store" }),
+      fetch("/api/clock", { headers: identityHeaders(), cache: "no-store" }),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 1500)),
     ]);
     const t1 = Date.now();
     if (!response.ok) return null;
-    const data = await response.json() as { now?: unknown; token?: unknown };
+    const data = await response.json() as { now?: unknown; token?: unknown; budget?: unknown };
     if (typeof data.now !== "number") return null;
+    noteBudget(data.budget);
     serverOffset = data.now - (t0 + t1) / 2;
     return { now: data.now, token: typeof data.token === "string" ? data.token : null, offset: serverOffset };
   } catch { return null; }
@@ -285,11 +286,13 @@ export function App() {
   const auth = useAuth();
   const saved = useRef(readLocal());
   const cloud = client.useQuery("myData");
-  const saveRun = client.useMutation("saveRun");
-  const saveSettings = client.useMutation("saveSettings");
   const clearCloudRuns = client.useMutation("clearRuns");
-  const setRunLegacy = client.useMutation("setRunLegacy");
-  const importRuns = client.useMutation("importRuns");
+  const sync = client.useMutation("sync");
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  // Saves wait here and go out together (see sync.ts): the deploy's daily writes are shared by every player.
+  const outbox = useMemo(() => createOutbox((batch) => syncRef.current(batch)), []);
+  const [dailyPlace, setDailyPlace] = useState<{ date: string; rules: Rules; rank: number; total: number } | null>(null);
   const [route, setRoute] = useState<Route>(() => routeFromPath(location.pathname));
   const page = route.page;
   const [settings, setSettings] = useState<Settings>(saved.current.settings);
@@ -349,7 +352,6 @@ export function App() {
   const preparedPair = useRef<{ key: string; value: PreparedPair } | null>(null);
   const preparingPair = useRef<{ key: string; promise: Promise<PreparedPair> } | null>(null);
   const identityLoaded = useRef(false);
-  const saveTimer = useRef<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const quitKeyAt = useRef(0);
   const pendingKeyAction = useRef<"new" | "replay">("new");
@@ -427,6 +429,12 @@ export function App() {
     const clear = window.setTimeout(() => setNotice(""), 4500);
     return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
   }, [notice]);
+  // Send what's waiting when the tab is hidden: the player may be leaving, and the send replaces the timed one.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") void outbox.flush(); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, []);
   // Whenever runs change (load, cloud merge, a finished run), recheck PB candidates whose verdict is stale.
   useEffect(() => { void ensureLegacyChecked(pbCandidates(runs)); }, [runs]);
   useEffect(() => {
@@ -435,14 +443,17 @@ export function App() {
     const serverRuns = cloud.runs.map((payload) => { try { return JSON.parse(payload) as Run; } catch { return null; } }).filter((run): run is Run => !!run);
     const merged = [...new Map([...serverRuns, ...saved.current.runs].map((run) => [run.id, run])).values()].sort((a, b) => b.startedAt - a.startedAt).slice(0, 500);
     setRuns(merged);
-    // Upload only the runs the server is missing, batched: the deploy allows 1000 mutations a day across all players.
+    // Queue only the runs the server is missing; the outbox sends them in batches.
     const onServer = new Set(serverRuns.map((run) => run.id));
     for (const run of serverRuns) if (typeof run.legacyAt === "number") serverLegacyAt.current.set(run.id, run.legacyAt);
-    void uploadRuns(merged.filter((run) => !onServer.has(run.id)));
-    if (cloud.settings) {
+    outbox.addMissing(merged.filter((run) => !onServer.has(run.id)).map((run) => ({ runId: run.id, startedAt: run.startedAt, payload: JSON.stringify(run) })));
+    // Settings changed here and not yet sent beat the cloud copy.
+    if (outbox.pendingSettings() !== undefined) { /* keep this device's settings */ }
+    else if (cloud.settings) {
       try { const synced = cleanSettings(JSON.parse(cloud.settings)); setSettings(synced); }
       catch { /* use local defaults */ }
-    } else if (saved.current.settings !== DEFAULTS) void saveSettings(JSON.stringify(saved.current.settings)).catch(() => {});
+    } else if (saved.current.settings !== DEFAULTS) outbox.setSettings(JSON.stringify(saved.current.settings));
+    outbox.resume();
   }, [cloud]);
   useEffect(() => { if (phase !== "running") return; const timer = window.setInterval(() => setNow(Date.now()), 80); const limit = settings.timeLimit ? window.setTimeout(() => end("time", settings.timeLimit * 1000), settings.timeLimit * 1000) : undefined; return () => { clearInterval(timer); if (limit) clearTimeout(limit); }; }, [phase, settings.timeLimit]);
   useEffect(() => {
@@ -690,18 +701,6 @@ export function App() {
     try { await navigator.clipboard.writeText(text); setNotice(message); }
     catch { setNotice(text); }
   }
-  async function uploadRuns(missing: Run[]) {
-    let batch: string[] = [], size = 0;
-    const send = async () => { if (batch.length) await importRuns(`[${batch.join(",")}]`); batch = []; size = 0; };
-    try {
-      for (const run of missing) {
-        const item = JSON.stringify({ runId: run.id, startedAt: run.startedAt, payload: JSON.stringify(run) });
-        if (batch.length >= 100 || (batch.length && size + item.length > 256_000)) await send();
-        batch.push(item); size += item.length;
-      }
-      await send();
-    } catch { /* runs stay saved on this device; the next load tries again */ }
-  }
   async function ensureLegacyChecked(candidates: Run[]) {
     for (const run of candidates) {
       if (checkingLegacy.current.has(run.id)) continue;
@@ -709,7 +708,7 @@ export function App() {
       if (fresh) {
         // Push a verdict only once the cloud copy is known, and only if the cloud copy is older.
         const known = serverLegacyAt.current.get(run.id) ?? 0;
-        if (identityLoaded.current && known < (run.legacyAt as number) && !pushedLegacy.current.has(run.id)) { pushedLegacy.current.add(run.id); void setRunLegacy(run.id, !!run.legacy, run.legacyAt as number).catch(() => {}); }
+        if (identityLoaded.current && known < (run.legacyAt as number) && !pushedLegacy.current.has(run.id)) { pushedLegacy.current.add(run.id); outbox.addVerdict({ runId: run.id, broken: !!run.legacy, at: run.legacyAt as number }); }
         continue;
       }
       checkingLegacy.current.add(run.id);
@@ -725,7 +724,7 @@ export function App() {
       if (broken === null) continue;
       const at = Date.now();
       setRuns((prev) => prev.map((candidate) => (candidate.id === run.id ? { ...candidate, legacy: broken ? true : undefined, legacyAt: at } : candidate)));
-      void setRunLegacy(run.id, broken, at).catch(() => {});
+      outbox.addVerdict({ runId: run.id, broken, at });
     }
   }
   const legacyRuns = useMemo(() => new Set(runs.filter((run) => run.legacy).map((run) => run.id)), [runs]);
@@ -786,7 +785,7 @@ export function App() {
     if (phase !== "running") return;
     const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps, rules: activeRules, ...(runStart.current ? { start: runStart.current } : {}), ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
     const nextRuns = [run, ...runs].slice(0, 500); setRuns(nextRuns); setResult(run); setPhase("done"); setArticle(null); setNotice(""); document.documentElement.classList.remove("in-run");
-    void saveRun(run.id, run.startedAt, JSON.stringify(run)).then((ranking) => { if (ranking && !ranking.ranked && ranking.reason) setNotice(ranking.reason); }).catch((error) => setNotice(error instanceof Error ? error.message : "Run saved here, but cloud sync failed."));
+    void saveFinishedRun(run);
     if (outcome === "finished" && settings.finishSound) playTone("finish", settings.volume);
     const code = racing.current;
     if (code) {
@@ -799,11 +798,29 @@ export function App() {
     }
     if (mode === "zen" && autoNext) { window.setTimeout(() => void deal(), 30); }
   }
-  /** Progress goes out at most every few seconds (the latest state wins) to stay inside the deploy's daily mutation quota. */
+  /** Judges a run on the server (no write), shows the verdict, and queues the save. */
+  async function saveFinishedRun(run: Run) {
+    const payload = JSON.stringify(run);
+    const base = { runId: run.id, startedAt: run.startedAt, payload };
+    if (run.outcome !== "finished") { outbox.addRun(base, false); return; }
+    const check = await checkRun(run.id, payload);
+    if (!check?.ranked || !check.finish || !check.boards) {
+      if (check?.reason) setNotice(check.reason);
+      outbox.addRun(base, false);
+      return;
+    }
+    // Show where the run placed now; the board itself catches up when the outbox sends.
+    const daily = check.places?.find((place) => place.board.includes("daily:"));
+    if (daily?.rank && run.daily) setDailyPlace({ date: run.daily, rules: runRules(run), rank: daily.rank, total: daily.total });
+    outbox.addRun({ ...base, finish: check.finish, boards: check.boards }, !!check.urgent);
+  }
+  /** Progress goes out at most as often as the server's budget allows (the latest state wins), or not at all when writes run short. */
   function sendRaceProgress(code: string, clicks: number, current: string) {
     window.clearTimeout(progressTimer.current);
+    const gap = currentBudget().progressGapMs;
+    if (gap === null) return;
     const send = () => { progressSentAt.current = Date.now(); void raceProgress(code, clicks, current).catch(() => {}); };
-    const wait = progressSentAt.current + RACE_PROGRESS_GAP_MS - Date.now();
+    const wait = progressSentAt.current + gap - Date.now();
     if (wait <= 0) send(); else progressTimer.current = window.setTimeout(() => { if (racing.current === code) send(); }, wait);
   }
   async function newRace(from: string, to: string, rules: Rules = settings.rules) {
@@ -852,14 +869,17 @@ export function App() {
         else extra.lightTheme = value as Settings["lightTheme"];
       }
       const next = { ...current, [key]: value, ...extra } as Settings;
-      window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch((error) => setNotice(error instanceof Error ? error.message : "Settings sync failed.")), 650);
+      outbox.setSettings(JSON.stringify(next));
       return next;
     });
     if (["pool", "list", "listFor", "avoidDirect", "banned", "descriptions"].includes(key)) preparedPair.current = null;
     if (["pool", "list", "listFor", "avoidDirect", "banned"].includes(key)) setPair({ from: "", to: "" });
   }
   const currentTime = phase === "running" ? Math.max(0, now - startedAt) : 0;
+  // The board's own copy lags until the outbox sends, so a better place from the finish check wins meanwhile.
+  const boardMine = dailyBoardData?.mine ?? null;
+  const freshPlace = dailyPlace && dailyPlace.date === dayKey() && dailyPlace.rules === settings.rules ? dailyPlace : null;
+  const dailyRank = freshPlace && (!boardMine || freshPlace.rank < boardMine.rank) ? freshPlace : boardMine;
   const stats = useMemo(() => computeStats(runs), [runs]);
   if (auth.isLoading) return <main class="loading-state">wikisprint</main>;
   const zen = page === "play" && mode === "zen" && phase !== "running";
@@ -890,7 +910,7 @@ export function App() {
       {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
       {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {plural(result.steps.length - 1, "click")}{result.daily ? " · daily" : ""}{runRules(result) !== "classic" ? ` · ${rulesLabel(runRules(result))}` : ""}</p>}
       {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: result.steps[0]?.title ?? result.from, to: result.steps[result.steps.length - 1]?.title ?? result.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link><button class="plain-button" disabled={raceBusy} onClick={() => void newRace(result.steps[0]?.title ?? result.from, result.to, runRules(result))}>race a friend</button></div>}
-      {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyBoardData && dailyBoardData.mine ? ` · ranked #${dailyBoardData.mine.rank} of ${dailyBoardData.mine.total}` : ""}</p>}
+      {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyRank ? ` · ranked #${dailyRank.rank} of ${dailyRank.total}` : ""}</p>}
       {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run])} />}
       {phase === "done" && result && result.outcome === "finished" && <Leaderboard board={boardForRun(result)} heading={result.daily ? "daily leaderboard" : "pair leaderboard"} decimals={settings.timerDecimals} />}
       <section class="pair-picker" aria-label="Choose articles">
@@ -901,7 +921,7 @@ export function App() {
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
-    {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
+    {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); outbox.setSettings(JSON.stringify(next)); }} onClearRuns={() => { setRuns([]); outbox.clearRuns(); void clearCloudRuns(); }}/>} 
     {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onRace={(from, to) => void newRace(from, to)} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
     {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={!!cloud} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} />}
     {page === "race" && phase !== "running" && <RacePage race={raceKey ? raceData : null} offset={raceOffset} decimals={settings.timerDecimals} busy={raceBusy} error={raceError}
@@ -913,7 +933,7 @@ export function App() {
     {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} />}
     {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
-    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={() => { setRuns([]); void clearCloudRuns(); }} />}
+    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={() => { setRuns([]); outbox.clearRuns(); void clearCloudRuns(); }} />}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
   </div>;
 }

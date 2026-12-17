@@ -30,5 +30,3 @@ export function dailyCandidates(date: string, pool: string[], attempts = 6): [st
 export const RACE_CODE_RE = /^[a-z0-9]{6}$/;
 export const RACE_MAX_PLAYERS = 8;
 export const RACE_COUNTDOWN_MS = 5000;
-/** Least time between progress updates a racer sends, to stay well inside the deploy's daily mutation quota. */
-export const RACE_PROGRESS_GAP_MS = 3000;

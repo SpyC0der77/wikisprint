@@ -102,7 +102,8 @@ export function RaceHud({ race }: { race: RaceView }) {
   return <div class="race-hud" aria-label="Other racers">{others.map((racer) => <span class={`race-hud-item race-hud-${racer.status}`}>
     <strong>{racer.name}</strong>
     {racer.status === "finished" && racer.finishMs !== null ? ` · ✓ ${(racer.finishMs / 1000).toFixed(1)}s`
-      : racer.status === "racing" ? ` · ${plural(racer.clicks, "click")}${racer.current ? ` · ${racer.current}` : ""}`
+      // Progress is sent only while the deploy has writes to spare, so a racer may show nothing until they finish.
+      : racer.status === "racing" ? (racer.clicks || racer.current ? ` · ${plural(racer.clicks, "click")}${racer.current ? ` · ${racer.current}` : ""}` : " · racing")
       : ` · ${racer.status}`}
   </span>)}</div>;
 }
