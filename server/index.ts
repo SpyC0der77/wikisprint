@@ -49,6 +49,9 @@ function parseRun(payload: string): ParsedRun | null {
   };
 }
 
+/** Most runs importRuns takes per call; the client splits bigger uploads. */
+const IMPORT_BATCH = 100;
+
 const rulesPrefix = (rules: string) => (rules === "classic" ? "" : `${rules}/`);
 
 const guestName = (userId: string) => `guest-${userId.slice(-4)}`;
@@ -426,6 +429,33 @@ export default capsule({
       const run = parseRun(payload);
       if (!run || run.outcome !== "finished") return null;
       return rankRun(ctx, userId, playerName(identity), runId, run);
+    }),
+    /** Uploads runs saved on this device that the server doesn't have, in one write. Imported runs are never ranked. */
+    importRuns: mutation(async (ctx, batch: string): Promise<number> => {
+      const { userId } = ctx.auth.requireIdentity();
+      if (batch.length > 512_000) throw new Error("Too many runs at once.");
+      let items: unknown;
+      try { items = JSON.parse(batch); } catch { throw new Error("Invalid run data."); }
+      if (!Array.isArray(items) || items.length > IMPORT_BATCH) throw new Error("Invalid run data.");
+      const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
+      const have = new Set(rows.map((row) => row.runId));
+      const kept = rows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
+      let added = 0;
+      for (const item of items as { runId?: unknown; startedAt?: unknown; payload?: unknown }[]) {
+        const { runId, startedAt, payload } = item ?? {};
+        if (typeof runId !== "string" || runId.length > 80 || have.has(runId)) continue;
+        if (typeof startedAt !== "number" || !Number.isFinite(startedAt) || typeof payload !== "string" || payload.length > 64_000) continue;
+        have.add(runId);
+        const row = await ctx.db.runs.insert({ ownerId: userId, runId, startedAt, payload });
+        kept.push({ id: row.id, startedAt });
+        added++;
+      }
+      // Keep the newest 500, as saveRun does.
+      if (kept.length > 500) {
+        kept.sort((a, b) => b.startedAt - a.startedAt);
+        for (const old of kept.slice(500)) await ctx.db.runs.delete(old.id);
+      }
+      return added;
     }),
     setRunLegacy: mutation(async (ctx, runId: string, broken: boolean, at: number) => {
       const { userId } = ctx.auth.requireIdentity();

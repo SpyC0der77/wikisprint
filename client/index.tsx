@@ -289,6 +289,7 @@ export function App() {
   const saveSettings = client.useMutation("saveSettings");
   const clearCloudRuns = client.useMutation("clearRuns");
   const setRunLegacy = client.useMutation("setRunLegacy");
+  const importRuns = client.useMutation("importRuns");
   const [route, setRoute] = useState<Route>(() => routeFromPath(location.pathname));
   const page = route.page;
   const [settings, setSettings] = useState<Settings>(saved.current.settings);
@@ -326,6 +327,7 @@ export function App() {
   const [desc, setDesc] = useState({ from: "", to: "" });
   const checkingLegacy = useRef<Set<string>>(new Set());
   const pushedLegacy = useRef<Set<string>>(new Set());
+  const serverLegacyAt = useRef<Map<string, number>>(new Map());
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [noticeLeaving, setNoticeLeaving] = useState(false);
@@ -433,7 +435,10 @@ export function App() {
     const serverRuns = cloud.runs.map((payload) => { try { return JSON.parse(payload) as Run; } catch { return null; } }).filter((run): run is Run => !!run);
     const merged = [...new Map([...serverRuns, ...saved.current.runs].map((run) => [run.id, run])).values()].sort((a, b) => b.startedAt - a.startedAt).slice(0, 500);
     setRuns(merged);
-    if (JSON.stringify(merged) !== JSON.stringify(serverRuns)) for (const run of merged) void saveRun(run.id, run.startedAt, JSON.stringify(run)).catch(() => {});
+    // Upload only the runs the server is missing, batched: the deploy allows 1000 mutations a day across all players.
+    const onServer = new Set(serverRuns.map((run) => run.id));
+    for (const run of serverRuns) if (typeof run.legacyAt === "number") serverLegacyAt.current.set(run.id, run.legacyAt);
+    void uploadRuns(merged.filter((run) => !onServer.has(run.id)));
     if (cloud.settings) {
       try { const synced = cleanSettings(JSON.parse(cloud.settings)); setSettings(synced); }
       catch { /* use local defaults */ }
@@ -685,12 +690,26 @@ export function App() {
     try { await navigator.clipboard.writeText(text); setNotice(message); }
     catch { setNotice(text); }
   }
+  async function uploadRuns(missing: Run[]) {
+    let batch: string[] = [], size = 0;
+    const send = async () => { if (batch.length) await importRuns(`[${batch.join(",")}]`); batch = []; size = 0; };
+    try {
+      for (const run of missing) {
+        const item = JSON.stringify({ runId: run.id, startedAt: run.startedAt, payload: JSON.stringify(run) });
+        if (batch.length >= 100 || (batch.length && size + item.length > 256_000)) await send();
+        batch.push(item); size += item.length;
+      }
+      await send();
+    } catch { /* runs stay saved on this device; the next load tries again */ }
+  }
   async function ensureLegacyChecked(candidates: Run[]) {
     for (const run of candidates) {
       if (checkingLegacy.current.has(run.id)) continue;
       const fresh = typeof run.legacyAt === "number" && Date.now() - run.legacyAt < LEGACY_TTL;
       if (fresh) {
-        if (!pushedLegacy.current.has(run.id)) { pushedLegacy.current.add(run.id); void setRunLegacy(run.id, !!run.legacy, run.legacyAt as number).catch(() => {}); }
+        // Push a verdict only once the cloud copy is known, and only if the cloud copy is older.
+        const known = serverLegacyAt.current.get(run.id) ?? 0;
+        if (identityLoaded.current && known < (run.legacyAt as number) && !pushedLegacy.current.has(run.id)) { pushedLegacy.current.add(run.id); void setRunLegacy(run.id, !!run.legacy, run.legacyAt as number).catch(() => {}); }
         continue;
       }
       checkingLegacy.current.add(run.id);
