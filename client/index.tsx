@@ -1,17 +1,19 @@
-import { SignInWithGoogle, createClient, signOut, useAuth } from "lakebed/client";
+import { SignInWithGoogle, createClient, getIdentity, signOut, useAuth } from "lakebed/client";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type app from "../server/index";
 import popular from "../lib/popular.json";
 import { THEMES } from "../shared/themes";
+import { RACE_CODE_RE, RACE_PROGRESS_GAP_MS, dailyCandidates } from "../shared/daily";
+import { RaceHud, RacePage, raceStyles } from "./race";
 import { styles } from "./style";
 import { ARTICLE_FONTS, DEFAULTS, UI_FONTS, cleanSettings, type Settings } from "./settings-data";
 import { SettingsView } from "./settings-view";
 import { cachedArticle, cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
 
 const client = createClient<typeof app>();
-type Page = "play" | "settings" | "about" | "profile" | "pair" | "run" | "leaderboards" | "missing";
-type Route = { page: Page; from?: string; to?: string; id?: string; date?: string };
+type Page = "play" | "settings" | "about" | "profile" | "pair" | "run" | "leaderboards" | "race" | "missing";
+type Route = { page: Page; from?: string; to?: string; id?: string; date?: string; code?: string };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const encodeTitle = (title: string) => encodeURIComponent(title.replace(/ /g, "_"));
 const decodePart = (part: string) => { try { return decodeURIComponent(part); } catch { return ""; } };
@@ -25,6 +27,7 @@ function routeFromPath(pathname: string): Route {
     const [from, to] = rest.map((part) => decodePart(part).replace(/_/g, " ").trim());
     if (from && to) return { page: "pair", from, to };
   }
+  if (head === "race" && rest.length === 1 && RACE_CODE_RE.test(rest[0])) return { page: "race", code: rest[0] };
   if (head === "run" && rest.length === 1 && decodePart(rest[0])) return { page: "run", id: decodePart(rest[0]) };
   return { page: "missing" };
 }
@@ -35,6 +38,7 @@ function pathFor(route: Route) {
     case "leaderboards": return route.date ? `/leaderboards/${route.date}` : "/leaderboards";
     case "pair": return `/pair/${encodeTitle(route.from ?? "")}/${encodeTitle(route.to ?? "")}`;
     case "run": return `/run/${encodeURIComponent(route.id ?? "")}`;
+    case "race": return `/race/${route.code ?? ""}`;
     case "missing": return location.pathname;
     default: return `/${route.page}`;
   }
@@ -55,8 +59,9 @@ const RULES: [Rules, string][] = [["classic", "casual"], ["nofind", "normal"], [
 const rulesLabel = (rules: Rules) => RULES.find(([value]) => value === rules)?.[1] ?? "casual";
 const runRules = (run: Run): Rules => run.rules ?? "classic";
 type Outcome = "finished" | "quit" | "time" | "clicks";
-type Step = { title: string; at: number };
-type Run = { id: string; from: string; to: string; mode: Mode; rules?: Rules; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string; legacy?: boolean; legacyAt?: number };
+// via: the link clicked, when it redirected to another title. back: a browser-back step rather than a link click.
+type Step = { title: string; at: number; via?: string; back?: boolean };
+type Run = { id: string; from: string; to: string; mode: Mode; rules?: Rules; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string; legacy?: boolean; legacyAt?: number; start?: { at: number; token: string } };
 type PreparedPair = { from: string; to: string };
 const KEY = "wikisprint.lakebed.v1";
 const API = "https://en.wikipedia.org/w/api.php";
@@ -96,6 +101,25 @@ const readLocal = (): { runs: Run[]; settings: Settings } => {
   } catch { return { runs: [], settings: DEFAULTS }; }
 };
 const writeLocal = (runs: Run[], settings: Settings) => { try { localStorage.setItem(KEY, JSON.stringify({ runs: runs.slice(0, 500), settings })); } catch {} };
+let serverOffset = 0;
+export const getServerOffset = () => serverOffset;
+/** Server time plus a signed start token. The server ranks a run only if it carries one, and never as faster than its own clock. */
+export async function serverStamp(): Promise<{ now: number; token: string | null; offset: number } | null> {
+  try {
+    const identity = getIdentity();
+    const t0 = Date.now();
+    const response = await Promise.race([
+      fetch("/api/clock", { headers: identity.token ? { "X-Lakebed-Token": identity.token } : {}, cache: "no-store" }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 1500)),
+    ]);
+    const t1 = Date.now();
+    if (!response.ok) return null;
+    const data = await response.json() as { now?: unknown; token?: unknown };
+    if (typeof data.now !== "number") return null;
+    serverOffset = data.now - (t0 + t1) / 2;
+    return { now: data.now, token: typeof data.token === "string" ? data.token : null, offset: serverOffset };
+  } catch { return null; }
+}
 const formatTime = (ms: number, decimals = 1) => (ms / 1000).toFixed(decimals);
 const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 // Classic boards keep their original keys; other modes get a prefix so their times never mix.
@@ -189,16 +213,6 @@ function pbCandidates(runs: Run[]): Run[] {
 }
 const LEGACY_KEY = "wikisprint.legacy.v1";
 const LEGACY_TTL = 3 * 24 * 60 * 60 * 1000;
-function seededRandom(seedText: string) {
-  let state = 2166136261;
-  for (let i = 0; i < seedText.length; i++) { state ^= seedText.charCodeAt(i); state = Math.imul(state, 16777619); }
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 type DailyPair = { date: string; from: string; to: string };
 const dailyCache = new Map<string, Promise<DailyPair>>();
 function dailyPairFor(date: string): Promise<DailyPair> {
@@ -211,12 +225,15 @@ function dailyPairFor(date: string): Promise<DailyPair> {
   return pending;
 }
 async function prepareDailyPair(date: string): Promise<DailyPair> {
-  const pool = popular as string[];
-  const random = seededRandom(`wikisprint-daily:${date}`);
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const from = pool[Math.floor(random() * pool.length)];
-    let to = pool[Math.floor(random() * pool.length)];
-    while (to === from) to = pool[Math.floor(random() * pool.length)];
+  // The server owns the daily pair (it checks daily runs against it), so ask it first.
+  try {
+    const response = await fetch(`/api/daily?date=${date}`);
+    if (response.ok) {
+      const data = await response.json() as { from?: unknown; to?: unknown };
+      if (typeof data.from === "string" && typeof data.to === "string") return { date, from: data.from, to: data.to };
+    }
+  } catch { /* fall back to working it out here, the same way */ }
+  for (const [from, to] of dailyCandidates(date, popular as string[])) {
     const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
     if (first.title === last.title || first.links.includes(last.title)) continue;
     return { date, from: first.title, to: last.title };
@@ -281,6 +298,26 @@ export function App() {
   const [pair, setPair] = useState(pairFromUrl);
   const [dailyPair, setDailyPair] = useState<DailyPair | null>(null);
   const pendingReplay = useRef(false);
+  const runStart = useRef<{ at: number; token: string } | null>(null);
+  // Races: raceCode is the race on screen or being run; racing holds its code only while that race's run is live.
+  const [raceCode, setRaceCode] = useState<string | null>(null);
+  const racing = useRef<string | null>(null);
+  const [raceRules, setRaceRules] = useState<Rules | null>(null);
+  const [raceOffset, setRaceOffset] = useState(0);
+  const [raceBusy, setRaceBusy] = useState(false);
+  const [raceError, setRaceError] = useState("");
+  const raceKey = route.page === "race" ? route.code ?? "" : raceCode ?? "";
+  const raceData = client.useQuery("race", raceKey);
+  const createRace = client.useMutation("createRace");
+  const joinRace = client.useMutation("joinRace");
+  const leaveRace = client.useMutation("leaveRace");
+  const startRace = client.useMutation("startRace");
+  const raceProgress = client.useMutation("raceProgress");
+  const raceFinish = client.useMutation("raceFinish");
+  const launchedRaces = useRef<Set<string>>(new Set());
+  const progressSentAt = useRef(0);
+  const progressTimer = useRef<number>();
+  const activeRules: Rules = raceRules ?? settings.rules;
   const pairView = route.page === "pair" && route.from && route.to ? { from: route.from, to: route.to } : null;
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
   const dailyBoardData = client.useQuery("leaderboard", dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? dailyBoard(dayKey(), settings.rules) : "");
@@ -304,6 +341,8 @@ export function App() {
   const [sections, setSections] = useState<{ id: string; text: string; level: number }[]>([]);
   const activePairSettingsKey = useRef(pairSettingsKey(settings));
   activePairSettingsKey.current = pairSettingsKey(settings);
+  // Bumped by every deal, so a slow random deal can't replace a pair picked after it started.
+  const dealSeq = useRef(0);
   const articleHost = useRef<HTMLDivElement>(null);
   const preparedPair = useRef<{ key: string; value: PreparedPair } | null>(null);
   const preparingPair = useRef<{ key: string; promise: Promise<PreparedPair> } | null>(null);
@@ -335,7 +374,7 @@ export function App() {
   const setPage = (next: Page) => go({ page: next });
   navigate = go;
   useEffect(() => {
-    const label = pairView ? `${pairView.from} → ${pairView.to}` : page === "profile" ? "account" : page === "missing" ? "not found" : page === "play" ? "" : page;
+    const label = pairView ? `${pairView.from} → ${pairView.to}` : page === "profile" ? "account" : page === "missing" ? "not found" : page === "race" ? "race" : page === "play" ? "" : page;
     document.title = label ? `${label} · wikisprint` : "wikisprint";
   }, [route]);
   useEffect(() => {
@@ -413,8 +452,8 @@ export function App() {
   }, [query]);
   useEffect(() => {
     if (!article || !articleHost.current) return;
-    articleHost.current.innerHTML = settings.rules === "links" ? linkListHtml(article) : article.html;
-    if (settings.rules !== "classic") hideLinkText(articleHost.current);
+    articleHost.current.innerHTML = activeRules === "links" ? linkListHtml(article) : article.html;
+    if (activeRules !== "classic") hideLinkText(articleHost.current);
     scrollRef.current?.scrollTo({ top: 0 });
     setSections([...articleHost.current.querySelectorAll<HTMLElement>("h2[id],h3[id]")].map((heading) => ({ id: heading.id, text: heading.textContent?.trim() ?? "", level: heading.tagName === "H2" ? 2 : 3 })));
     const banned = new Set(settings.banned.map(cleanTitle));
@@ -471,10 +510,23 @@ export function App() {
     window.addEventListener("keydown", onEsc, true);
     return () => { document.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onEsc, true); };
   }, [pairMenuOpen]);
+  useEffect(() => {
+    if (page !== "race" || !route.code) return;
+    setRaceCode(route.code); setRaceError("");
+    void serverStamp().then((stamp) => { if (stamp) setRaceOffset(stamp.offset); });
+  }, [page, route.code]);
+  useEffect(() => {
+    if (page !== "race" || !raceData || !raceData.startsAt || !raceData.joined || phase === "running") return;
+    if (raceData.racers.find((racer) => racer.me)?.status !== "racing" || launchedRaces.current.has(raceData.code)) return;
+    void loadArticle(raceData.from).catch(() => {}); void loadArticle(raceData.to).catch(() => {});
+    const race = raceData, offset = raceOffset;
+    const timer = window.setTimeout(() => { launchedRaces.current.add(race.code); void launchRace(race, offset); }, Math.max(0, race.startsAt! - offset - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [page, raceData, raceOffset, phase]);
   // Find guard: outside casual mode, block every find shortcut and hide the article whenever the page loses focus.
   // The browser's own find bar (opened from its menu, a toolbar or devtools) takes focus away from the page, so it
   // can only ever search a hidden article, and hidden text never matches.
-  const guardFind = phase === "running" && settings.rules !== "classic";
+  const guardFind = phase === "running" && activeRules !== "classic";
   const [shielded, setShielded] = useState(false);
   useEffect(() => {
     if (!guardFind) { setShielded(false); return; }
@@ -486,7 +538,7 @@ export function App() {
       const find = (mod && (key === "f" || key === "g")) || key === "f3" || (!typing && !mod && !event.altKey && (key === "/" || key === "'"));
       if (!find) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      setNotice(`find in page is off in ${rulesLabel(settings.rules)} mode.`);
+      setNotice(`find in page is off in ${rulesLabel(activeRules)} mode.`);
     };
     check();
     const poll = window.setInterval(check, 150);
@@ -499,7 +551,7 @@ export function App() {
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [guardFind, settings.rules]);
+  }, [guardFind, activeRules]);
   const wasShielded = useRef(false);
   useEffect(() => {
     if (shielded) document.documentElement.dataset.findShield = "on";
@@ -537,7 +589,7 @@ export function App() {
         event.preventDefault();
         const action = event.shiftKey ? "replay" : "new";
         if (phase === "running" && settings.confirmQuit && Date.now() - quitKeyAt.current > 1200) { quitKeyAt.current = Date.now(); pendingKeyAction.current = action; setNotice(`press ${event.shiftKey ? "shift + " : ""}${settings.newPairKey} again to ${action === "replay" ? "replay" : "quit"}`); return; }
-        if (phase === "running") { const replay = event.shiftKey || pendingKeyAction.current === "replay"; pendingKeyAction.current = "new"; end("quit", undefined, undefined, false); if (replay) window.setTimeout(() => void start(), 0); else if (mode === "zen") window.setTimeout(() => void deal(), 30); }
+        if (phase === "running") { const wasRace = !!racing.current; const replay = !wasRace && (event.shiftKey || pendingKeyAction.current === "replay"); pendingKeyAction.current = "new"; end("quit", undefined, undefined, false); if (wasRace) return; if (replay) window.setTimeout(() => void start(), 0); else if (mode === "zen") window.setTimeout(() => void deal(), 30); }
         else if (phase === "done" && event.shiftKey) void start();
         else void deal();
         return;
@@ -561,7 +613,7 @@ export function App() {
     }
     if (!history.state?.wikisprintRun) history.pushState({ wikisprintRun: true }, "", location.href);
     guarded.current = true;
-    const onPop = () => { history.pushState({ wikisprintRun: true }, "", location.href); if (settings.back && steps.length > 1) void move(steps[steps.length - 2].title); };
+    const onPop = () => { history.pushState({ wikisprintRun: true }, "", location.href); if (settings.back && steps.length > 1) void move(steps[steps.length - 2].title, true); };
     window.addEventListener("popstate", onPop); return () => window.removeEventListener("popstate", onPop);
   }, [phase, steps, settings.back]);
 
@@ -602,12 +654,13 @@ export function App() {
   async function deal() {
     pendingReplay.current = false;
     const key = pairSettingsKey(settings);
+    const seq = ++dealSeq.current;
     setNotice(""); setResult(null); setPhase("idle"); setArticle(null);
     const ready = preparedPair.current?.key === key ? Promise.resolve(preparedPair.current.value) : warmNextPair(settings);
     if (!preparedPair.current?.key || preparedPair.current.key !== key) setLoading(true);
     try {
       const next = await ready;
-      if (activePairSettingsKey.current !== key) { setLoading(false); return; }
+      if (activePairSettingsKey.current !== key || dealSeq.current !== seq) { setLoading(false); return; }
       preparedPair.current = null;
       setPair({ from: next.from, to: next.to });
       setLoading(false);
@@ -618,9 +671,11 @@ export function App() {
     }
   }
   async function dealDaily() {
-    setNotice(""); setResult(null); setPhase("idle"); setArticle(null);
+    const seq = ++dealSeq.current;
+    setNotice(""); setResult(null); setPhase("idle"); setArticle(null); setLoading(false);
     try {
       const daily = dailyPair?.date === dayKey() ? dailyPair : await dailyPairFor(dayKey());
+      if (dealSeq.current !== seq) return;
       setDailyPair(daily);
       setPair({ from: daily.from, to: daily.to });
     } catch { setNotice("Today's daily pair couldn't be prepared. Try again in a bit."); }
@@ -685,19 +740,23 @@ export function App() {
         const available = Object.keys(THEMES).filter((name) => name !== runTheme && (settings.randomTheme === "any" || DARK_THEMES.has(name) === (settings.randomTheme === "dark")));
         setRunTheme(choose(available));
       } else setRunTheme(null);
+      const stamp = await serverStamp();
+      runStart.current = stamp?.token ? { at: stamp.now, token: stamp.token } : null;
       const time = Date.now(); setStartedAt(time); setSteps([{ title: first.title, at: 0 }]); setArticle(first); setPhase("running"); setPage("play");
       document.documentElement.classList.add("in-run");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Couldn't open that article."); }
     setLoading(false);
   }
-  async function move(title: string) {
+  async function move(title: string, back = false) {
     if (phase !== "running" || loading || !title) return;
     if (settings.banned.some((name) => cleanTitle(name) === cleanTitle(title))) { setNotice(`${title} is on your banned list.`); return; }
     setLoading(true);
     try {
       const next = await loadArticle(title);
       if (settings.clickSound !== "off") playTone(settings.clickSound, settings.volume);
-      const nextSteps = [...steps, { title: next.title, at: Date.now() - startedAt }]; setSteps(nextSteps); setArticle(next);
+      const step: Step = { title: next.title, at: Date.now() - startedAt, ...(back ? { back: true } : cleanTitle(title) !== next.title ? { via: cleanTitle(title) } : {}) };
+      const nextSteps = [...steps, step]; setSteps(nextSteps); setArticle(next);
+      if (racing.current && next.title !== pair.to) sendRaceProgress(racing.current, nextSteps.length - 1, next.title);
       if (next.title === pair.to) end("finished", Date.now() - startedAt, nextSteps);
       else if (settings.clickLimit && nextSteps.length - 1 >= settings.clickLimit) end("clicks", Date.now() - startedAt, nextSteps);
       else for (const ahead of next.links.slice(0, settings.prefetchLinks)) prefetchArticle(ahead);
@@ -706,11 +765,62 @@ export function App() {
   }
   function end(outcome: Outcome, timeMs = Date.now() - startedAt, finalSteps = steps, autoNext = true) {
     if (phase !== "running") return;
-    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps, rules: settings.rules, ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
+    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps, rules: activeRules, ...(runStart.current ? { start: runStart.current } : {}), ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
     const nextRuns = [run, ...runs].slice(0, 500); setRuns(nextRuns); setResult(run); setPhase("done"); setArticle(null); setNotice(""); document.documentElement.classList.remove("in-run");
-    void saveRun(run.id, run.startedAt, JSON.stringify(run)).catch((error) => setNotice(error instanceof Error ? error.message : "Run saved here, but cloud sync failed."));
+    void saveRun(run.id, run.startedAt, JSON.stringify(run)).then((ranking) => { if (ranking && !ranking.ranked && ranking.reason) setNotice(ranking.reason); }).catch((error) => setNotice(error instanceof Error ? error.message : "Run saved here, but cloud sync failed."));
     if (outcome === "finished" && settings.finishSound) playTone("finish", settings.volume);
+    const code = racing.current;
+    if (code) {
+      racing.current = null;
+      window.clearTimeout(progressTimer.current);
+      setRaceRules(null);
+      void raceFinish(code, outcome, JSON.stringify(run)).catch((error) => setNotice(error instanceof Error ? error.message : "Couldn't report your finish to the race."));
+      go({ page: "race", code });
+      return;
+    }
     if (mode === "zen" && autoNext) { window.setTimeout(() => void deal(), 30); }
+  }
+  /** Progress goes out at most every few seconds (the latest state wins) to stay inside the deploy's daily mutation quota. */
+  function sendRaceProgress(code: string, clicks: number, current: string) {
+    window.clearTimeout(progressTimer.current);
+    const send = () => { progressSentAt.current = Date.now(); void raceProgress(code, clicks, current).catch(() => {}); };
+    const wait = progressSentAt.current + RACE_PROGRESS_GAP_MS - Date.now();
+    if (wait <= 0) send(); else progressTimer.current = window.setTimeout(() => { if (racing.current === code) send(); }, wait);
+  }
+  async function newRace(from: string, to: string, rules: Rules = settings.rules) {
+    if (!from.trim() || !to.trim() || raceBusy) return;
+    setRaceBusy(true); setRaceError("");
+    try {
+      const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
+      if (first.title === last.title) throw new Error("Choose two different articles.");
+      const code = await createRace(first.title, last.title, rules);
+      go({ page: "race", code });
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Couldn't create the race."); }
+    setRaceBusy(false);
+  }
+  async function raceAction(action: () => Promise<unknown>) {
+    setRaceBusy(true); setRaceError("");
+    try { await action(); } catch (error) { setRaceError(error instanceof Error ? error.message : "Something went wrong."); }
+    setRaceBusy(false);
+  }
+  async function launchRace(race: NonNullable<typeof raceData>, offset: number) {
+    if (racing.current || phase === "running") return;
+    try {
+      const [first, last] = await Promise.all([loadArticle(race.from), loadArticle(race.to)]);
+      const stamp = await serverStamp();
+      runStart.current = stamp?.token ? { at: stamp.now, token: stamp.token } : null;
+      racing.current = race.code;
+      progressSentAt.current = 0;
+      setRaceCode(race.code);
+      setRaceRules(race.rules as Rules);
+      setRunTheme(null);
+      setResult(null);
+      setPair({ from: first.title, to: last.title });
+      // Everyone's clock starts at the shared server start time, so a late arrival's timer is already running.
+      setStartedAt(race.startsAt! - offset);
+      setSteps([{ title: first.title, at: 0 }]); setArticle(first); setPhase("running"); go({ page: "play" });
+      document.documentElement.classList.add("in-run");
+    } catch (error) { launchedRaces.current.delete(race.code); setRaceError(error instanceof Error ? error.message : "Couldn't open the race's start article."); }
   }
   function update(key: keyof Settings, value: unknown) {
     setSettings((current) => {
@@ -735,7 +845,7 @@ export function App() {
   if (auth.isLoading) return <main class="loading-state">wikisprint</main>;
   const zen = page === "play" && mode === "zen" && phase !== "running";
   return <div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
-    <style>{styles}</style>
+    <style>{styles + raceStyles}</style>
     {!zen && phase !== "running" && <header class="topbar">
       <Link class="brand" to={{ page: "play" }} aria-label="wikisprint home">{logo}<span>wikisprint</span></Link>
       <nav aria-label="Main navigation">
@@ -750,8 +860,9 @@ export function App() {
     {notice && <div key="notice" class={`toast${noticeLeaving ? " toast-leaving" : ""}`} role="status" aria-live="polite"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg><span>{notice}</span></div>}
     {phase === "running" && page === "play" && article ? <div class="run-screen">
       {settings.hudPosition === "top" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
+      {racing.current && raceData && raceData.code === racing.current && <RaceHud race={raceData} />}
       <div class="article-stage">
-        {shielded && <div class="find-shield" role="status"><strong>article hidden</strong><span>The page lost focus, so the article is hidden until you come back. Find in page is off in {rulesLabel(settings.rules)} mode. The timer is still running.</span></div>}
+        {shielded && <div class="find-shield" role="status"><strong>article hidden</strong><span>The page lost focus, so the article is hidden until you come back. Find in page is off in {rulesLabel(activeRules)} mode. The timer is still running.</span></div>}
         {settings.contents && <aside class={`contents-sidebar ${activeContents ? "contents-open" : ""}`}><button class="contents-close" onClick={() => setActiveContents(false)}>close</button><nav aria-label="Article contents"><button onClick={() => scrollRef.current?.scrollTo({ top: 0 })}>top</button>{sections.map((section) => <button class={section.level === 3 ? "nested-section" : ""} onClick={() => articleHost.current?.querySelector(`#${CSS.escape(section.id)}`)?.scrollIntoView()}>{section.text}</button>)}</nav></aside>}
         <div class="article-scroll" ref={scrollRef} aria-label="Article"><article class="wiki-page wiki-article"><main id="content" class="mw-body"><header class="mw-body-header vector-page-titlebar no-font-mode-scale"><h1 id="firstHeading" class="firstHeading mw-first-heading"><span class="mw-page-title-main">{article.title}</span></h1></header><div id="bodyContent" class="vector-body" aria-labelledby="firstHeading"><div id="mw-content-text" class="mw-body-content"><div class="wiki-body mw-content-ltr mw-parser-output" lang="en" dir="ltr" ref={articleHost}/></div></div></main><p class="article-credit">From Wikipedia, CC BY-SA 4.0.</p></article></div>
       </div>
@@ -759,7 +870,7 @@ export function App() {
     </div> : page === "play" ? <main class={`play-area ${zen ? "zen-area" : ""}`}>
       {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
       {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {plural(result.steps.length - 1, "click")}{result.daily ? " · daily" : ""}{runRules(result) !== "classic" ? ` · ${rulesLabel(runRules(result))}` : ""}</p>}
-      {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: result.steps[0]?.title ?? result.from, to: result.steps[result.steps.length - 1]?.title ?? result.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link></div>}
+      {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: result.steps[0]?.title ?? result.from, to: result.steps[result.steps.length - 1]?.title ?? result.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link><button class="plain-button" disabled={raceBusy} onClick={() => void newRace(result.steps[0]?.title ?? result.from, result.to, runRules(result))}>race a friend</button></div>}
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyBoardData && dailyBoardData.mine ? ` · ranked #${dailyBoardData.mine.rank} of ${dailyBoardData.mine.total}` : ""}</p>}
       {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run])} />}
       {phase === "done" && result && result.outcome === "finished" && <Leaderboard board={boardForRun(result)} heading={result.daily ? "daily leaderboard" : "pair leaderboard"} decimals={settings.timerDecimals} />}
@@ -767,13 +878,19 @@ export function App() {
         {!zen && <div class="play-mode-bar"><ModeSwitch value={settings.rules} onChange={(rules) => update("rules", rules)} /></div>}
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
-        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>copy link</button></div>}</div></div>
+        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>copy link</button><button role="menuitem" disabled={!pair.from || !pair.to || raceBusy} onClick={() => { setPairMenuOpen(false); void newRace(pair.from, pair.to); }}>race a friend</button></div>}</div></div>
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
-    {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
+    {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onRace={(from, to) => void newRace(from, to)} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
     {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={!!cloud} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} />}
+    {page === "race" && phase !== "running" && <RacePage race={raceKey ? raceData : null} offset={raceOffset} decimals={settings.timerDecimals} busy={raceBusy} error={raceError}
+      onJoin={() => void raceAction(() => joinRace(raceKey))}
+      onLeave={() => void raceAction(async () => { await leaveRace(raceKey); setRaceCode(null); go({ page: "play" }); })}
+      onStart={() => void raceAction(() => startRace(raceKey))}
+      onCopyLink={() => void copyText(new URL(pathFor({ page: "race", code: raceKey }), location.origin).href, "Race link copied.")}
+      onPlayAgain={raceData ? () => void newRace(raceData.from, raceData.to, raceData.rules as Rules) : undefined} />}
     {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} />}
     {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
@@ -978,7 +1095,7 @@ async function shortestPaths(source: string, target: string) {
 
 const plural = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
 
-function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rules, onRules, onStart, onCopy }: { from: string; to: string; runs: Run[]; decimals: number; dailyPair: DailyPair | null; legacyRuns: Set<string>; rules: Rules; onRules: (rules: Rules) => void; onStart: (from: string, to: string) => void; onCopy: (from: string, to: string) => void }) {
+function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rules, onRules, onStart, onRace, onCopy }: { from: string; to: string; runs: Run[]; decimals: number; dailyPair: DailyPair | null; legacyRuns: Set<string>; rules: Rules; onRules: (rules: Rules) => void; onStart: (from: string, to: string) => void; onRace: (from: string, to: string) => void; onCopy: (from: string, to: string) => void }) {
   const [ends, setEnds] = useState<{ from: Article; to: Article } | null>(null);
   const [error, setError] = useState("");
   const [desc, setDesc] = useState({ from: "", to: "" });
@@ -1016,7 +1133,7 @@ function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rules, onRu
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["pair", { page: "pair", from: F, to: T }]]} title={pairTitle(F, T)}
       meta={isDaily ? <span class="chip">today's daily pair</span> : undefined}
-      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>copy link</button><ModeSwitch value={rules} onChange={onRules} /></>} />
+      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>copy link</button><button class="plain-button" disabled={!ends} onClick={() => onRace(F, T)}>race a friend</button><ModeSwitch value={rules} onChange={onRules} /></>} />
     {error ? <div class="panel"><p class="pair-error">{error}</p></div> : <div class="dash-grid">
       <div class="dash-col">
         {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date, rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} />}
