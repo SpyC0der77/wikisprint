@@ -10,7 +10,7 @@ function finishedScore(payload: string): FinishedScore | null {
     return null;
   }
   if (!parsed || typeof parsed !== "object") return null;
-  const data = parsed as { outcome?: unknown; timeMs?: unknown; steps?: unknown; daily?: unknown };
+  const data = parsed as { outcome?: unknown; timeMs?: unknown; steps?: unknown; daily?: unknown; rules?: unknown };
   if (data.outcome !== "finished") return null;
   const timeMsValue = data.timeMs;
   if (typeof timeMsValue !== "number" || !Number.isFinite(timeMsValue) || timeMsValue <= 0 || timeMsValue > 86_400_000) return null;
@@ -26,8 +26,10 @@ function finishedScore(payload: string): FinishedScore | null {
   const from = titles[0]!;
   const to = titles[titles.length - 1]!;
   if (from === to) return null;
-  const boards = [`pair:${from}|${to}`];
-  if (typeof data.daily === "string" && /^\d{4}-\d{2}-\d{2}$/.test(data.daily)) boards.push(`daily:${data.daily}`);
+  // Classic keeps the original board keys; other modes are prefixed so their times never mix.
+  const prefix = data.rules === "nofind" || data.rules === "links" ? `${data.rules}/` : "";
+  const boards = [`${prefix}pair:${from}|${to}`];
+  if (typeof data.daily === "string" && /^\d{4}-\d{2}-\d{2}$/.test(data.daily)) boards.push(`${prefix}daily:${data.daily}`);
   return { boards, timeMs: Math.round(timeMsValue), clicks: titles.length - 1 };
 }
 

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "preact/hooks";
 import { THEMES } from "../shared/themes";
-import { ARTICLE_FONTS, DEFAULTS, SETTING_GROUPS, UI_FONTS, type SettingDef, type Settings, cleanSettings } from "./settings-data";
+import { ARTICLE_FONTS, DEFAULTS, SETTING_GROUPS, descOf, UI_FONTS, type SettingDef, type Settings, cleanSettings } from "./settings-data";
 
 type Props = { settings: Settings; onChange: (key: keyof Settings, value: unknown) => void; onReplaceSettings: (settings: Settings) => void; onClearRuns: () => void };
 const DARK_THEMES = new Set(["lamplight", "visited link", "serika dark", "nord", "dracula", "gruvbox dark", "catppuccin mocha", "rose pine", "tokyo night", "one dark", "everforest", "solarized dark", "kanagawa", "terminal", "blackout", "botanical", "ultraviolet", "lagoon", "ember", "blueprint"]);
@@ -12,7 +12,7 @@ export function SettingsView({ settings, onChange, onReplaceSettings, onClearRun
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const groups = useMemo(() => SETTING_GROUPS.map((group) => ({
     ...group,
-    settings: group.settings.filter((def) => (!def.when || def.when(settings)) && words.every((word) => `${group.name} ${def.title} ${def.desc} ${(def.options ?? []).map(([, label]) => label).join(" ")}`.toLowerCase().includes(word))),
+    settings: group.settings.filter((def) => (!def.when || def.when(settings)) && words.every((word) => `${group.name} ${def.title} ${descOf(def, settings)} ${def.kind === "shortcuts" ? "keys hotkeys enter zen replay quit" : ""} ${(def.options ?? []).map(([, label]) => label).join(" ")}`.toLowerCase().includes(word))),
   })).filter((group) => group.settings.length), [settings, filter]);
   const matchesData = words.length === 0 || words.every((word) => "your data import export reset settings delete runs history".includes(word));
 
@@ -36,7 +36,7 @@ export function SettingsView({ settings, onChange, onReplaceSettings, onClearRun
     <nav class="settings-nav" aria-label="Setting groups">{SETTING_GROUPS.map((group) => <a href={`#setting-${slug(group.name)}`} onClick={() => setFilter("")}>{group.name}</a>)}<a href="#setting-your-data" onClick={() => setFilter("")}>your data</a></nav>
     {groups.map((group) => <section class="settings-group" id={`setting-${slug(group.name)}`}>
       <h2>{group.name}</h2>
-      {group.settings.map((def) => <SettingRow key={def.key} def={def} settings={settings} onChange={onChange}/>) }
+      {group.settings.map((def) => <SettingRow key={`${def.kind}-${def.key}`} def={def} settings={settings} onChange={onChange}/>) }
     </section>)}
     {(matchesData || groups.length === 0) && <section class="settings-group" id="setting-your-data"><h2>your data</h2>
       <div class="setting-row"><div><h3>import and export</h3><p>Move your settings to another browser, or share them.</p></div><div class="setting-control data-buttons"><button class="settings-action" onClick={() => file.current?.click()}>import</button><button class="settings-action" onClick={exportFile}>export</button><input ref={file} type="file" accept="application/json" hidden onChange={(e) => { void importFile((e.currentTarget as HTMLInputElement).files?.[0]); (e.currentTarget as HTMLInputElement).value = ""; }}/></div></div>
@@ -47,10 +47,25 @@ export function SettingsView({ settings, onChange, onReplaceSettings, onClearRun
   </main>;
 }
 
+function ShortcutList({ settings }: { settings: Settings }) {
+  const key = settings.newPairKey;
+  const rows: [string[], string][] = [
+    [["enter"], "start the pair (on the play page or a pair page), or deal the next one after a run"],
+    ...(key !== "off" ? [
+      [[key], "new random pair; during a run, quit" + (settings.confirmQuit ? ` (press ${key} twice)` : "")],
+      [["shift", key], "replay the same pair, during or after a run"],
+    ] as [string[], string][] : []),
+    [["esc"], key === "esc" ? "also: on a pair page, go back to play" : "after a run, deal the next pair; on a pair page, go back to play"],
+    [["z"], "switch between sprint and zen mode"],
+    [["ctrl", "f"], settings.rules === "classic" ? "find in the article (casual mode only)" : "blocked in your current mode, along with ctrl+g, f3 and the browser's find bar; switch to casual to use it"],
+  ];
+  return <dl class="shortcut-list">{rows.map(([keys, what]) => <div><dt>{keys.map((k, i) => <>{i > 0 && <span class="shortcut-plus">+</span>}<kbd>{k}</kbd></>)}</dt><dd>{what}</dd></div>)}</dl>;
+}
+
 function slug(value: string) { return value.replace(/\s+/g, "-"); }
 function SettingRow({ def, settings, onChange }: { def: SettingDef; settings: Settings; onChange: Props["onChange"] }) {
-  const full = def.kind === "theme" || (def.kind === "font" && (def.key === "font" || def.key === "articleFont")) || def.kind === "colors" || def.kind === "articles";
-  return <div class={`setting-row ${full ? "setting-row-full" : ""} ${def.kind === "theme" ? "setting-row-theme" : ""}`}><div class="setting-copy"><h3>{def.title}</h3>{def.desc && <p>{def.desc}</p>}</div><div class="setting-control">{def.kind === "choice" ? <Choice def={def} value={settings[def.key]} onChange={onChange}/> : def.kind === "range" ? <Range def={def} value={settings[def.key] as number} onChange={onChange}/> : def.kind === "theme" ? <ThemePicker settings={settings} onChange={onChange}/> : def.kind === "font" ? <FontPicker def={def} settings={settings} onChange={onChange}/> : def.kind === "colors" ? <ColorPicker settings={settings} onChange={onChange}/> : def.kind === "article" ? <ArticleField settings={settings} onChange={onChange}/> : <BannedField settings={settings} onChange={onChange}/>}</div></div>;
+  const full = def.kind === "shortcuts" || def.kind === "theme" || (def.kind === "font" && (def.key === "font" || def.key === "articleFont")) || def.kind === "colors" || def.kind === "articles";
+  return <div class={`setting-row ${full ? "setting-row-full" : ""} ${def.kind === "theme" ? "setting-row-theme" : ""}`}><div class="setting-copy"><h3>{def.title}</h3>{descOf(def, settings) && <p>{descOf(def, settings)}</p>}</div><div class="setting-control">{def.kind === "choice" ? <Choice def={def} value={settings[def.key]} onChange={onChange}/> : def.kind === "range" ? <Range def={def} value={settings[def.key] as number} onChange={onChange}/> : def.kind === "theme" ? <ThemePicker settings={settings} onChange={onChange}/> : def.kind === "font" ? <FontPicker def={def} settings={settings} onChange={onChange}/> : def.kind === "colors" ? <ColorPicker settings={settings} onChange={onChange}/> : def.kind === "article" ? <ArticleField settings={settings} onChange={onChange}/> : def.kind === "shortcuts" ? <ShortcutList settings={settings}/> : <BannedField settings={settings} onChange={onChange}/>}</div></div>;
 }
 function Choice({ def, value, onChange }: { def: SettingDef; value: unknown; onChange: Props["onChange"] }) {
   const choices = def.options ?? [];

@@ -425,4 +425,32 @@ dl.panel { margin-top: 0; }
   .lb-table li { grid-template-columns: 1.6em minmax(0, 1fr) auto; }
   .lb-clicks { display: none; }
 }
+.shortcut-list { display: grid; gap: 2px; margin: 0; }
+.shortcut-list > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: baseline; gap: 14px; padding: 8px 12px; border-radius: 6px; background: var(--alt); font-size: 13px; }
+.shortcut-list dt { display: flex; align-items: center; gap: 5px; }
+.shortcut-plus { color: var(--sub); }
+.shortcut-list dd { margin: 0; color: var(--sub); }
+@media (max-width: 620px) { .shortcut-list > div { grid-template-columns: 1fr; gap: 4px; } }
+.mode-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--alt); }
+.mode-switch button { min-height: 30px; padding: 4px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--sub); font-size: 13px; }
+.mode-switch button:hover { color: var(--text); }
+.mode-switch button[aria-pressed="true"] { background: color-mix(in srgb, var(--main) 18%, transparent); color: var(--main); }
+.page-actions .mode-switch { margin-left: auto; }
+.play-mode-bar { margin: 0 0 6px 90px; }
+/* Link words drawn from data-t so find in page can't match them (hideLinkText in index.tsx). */
+.nf::before { content: attr(data-t); }
+/* Chrome lets pages style its find highlights: during a guarded run they're invisible. Kept in their own rules so a
+   browser that doesn't know the pseudo-element drops only these. */
+html[data-find-guard] *::search-text { background-color: transparent; color: inherit; }
+html[data-find-guard] *::search-text:current { background-color: transparent; color: inherit; }
+/* Find guard: while the page lacks focus, nothing in the run is visible, so a browser find bar matches nothing. */
+html[data-find-shield] .article-stage > :not(.find-shield) { visibility:hidden; }
+.find-shield { position:absolute; inset:0; z-index:5; display:grid; place-content:center; gap:8px; max-width:440px; margin:auto; padding:24px; text-align:center; color:var(--sub); font-size:14px; line-height:1.5; }
+.find-shield strong { color:var(--main); font-size:18px; font-weight:400; }
+.link-list-count { margin: 0 0 14px; color: var(--w-sub, var(--sub)); font-size: .9em; }
+.link-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 18px; margin: 0; padding: 0; list-style: none; }
+.link-list li { margin: 0; padding: 0; }
+.link-list a { display: block; padding: 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.link-list a[data-target="true"] { font-weight: 700; }
+@media (max-width: 620px) { .play-mode-bar { margin-left: 52px; } .page-actions .mode-switch { margin-left: 0; } .link-list { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
 `;

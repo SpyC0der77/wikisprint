@@ -49,9 +49,14 @@ function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildr
   }}>{children}</a>;
 }
 type Mode = "sprint" | "zen";
+type Rules = Settings["rules"];
+// Internal ids stay as they were so existing leaderboards keep their keys: "classic" is casual, "nofind" is normal.
+const RULES: [Rules, string][] = [["classic", "casual"], ["nofind", "normal"], ["links", "link list"]];
+const rulesLabel = (rules: Rules) => RULES.find(([value]) => value === rules)?.[1] ?? "casual";
+const runRules = (run: Run): Rules => run.rules ?? "classic";
 type Outcome = "finished" | "quit" | "time" | "clicks";
 type Step = { title: string; at: number };
-type Run = { id: string; from: string; to: string; mode: Mode; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string; legacy?: boolean; legacyAt?: number };
+type Run = { id: string; from: string; to: string; mode: Mode; rules?: Rules; startedAt: number; timeMs: number; outcome: Outcome; steps: Step[]; daily?: string; legacy?: boolean; legacyAt?: number };
 type PreparedPair = { from: string; to: string };
 const KEY = "wikisprint.lakebed.v1";
 const API = "https://en.wikipedia.org/w/api.php";
@@ -93,10 +98,38 @@ const readLocal = (): { runs: Run[]; settings: Settings } => {
 const writeLocal = (runs: Run[], settings: Settings) => { try { localStorage.setItem(KEY, JSON.stringify({ runs: runs.slice(0, 500), settings })); } catch {} };
 const formatTime = (ms: number, decimals = 1) => (ms / 1000).toFixed(decimals);
 const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
-const dailyBoard = (date: string) => `daily:${date}`;
-const pairBoard = (from: string, to: string) => `pair:${from}|${to}`;
+// Classic boards keep their original keys; other modes get a prefix so their times never mix.
+const rulesPrefix = (rules: Rules) => (rules === "classic" ? "" : `${rules}/`);
+const dailyBoard = (date: string, rules: Rules) => `${rulesPrefix(rules)}daily:${date}`;
+const pairBoard = (from: string, to: string, rules: Rules) => `${rulesPrefix(rules)}pair:${from}|${to}`;
 function boardForRun(run: Run) {
-  return run.daily ? dailyBoard(run.daily) : pairBoard(run.steps[0]?.title ?? run.from, run.steps[run.steps.length - 1]?.title ?? run.to);
+  return run.daily ? dailyBoard(run.daily, runRules(run)) : pairBoard(run.steps[0]?.title ?? run.from, run.steps[run.steps.length - 1]?.title ?? run.to, runRules(run));
+}
+const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+const linkListHtml = (article: Article) => `<p class="link-list-count">${article.links.length.toLocaleString()} links on this page</p><ul class="link-list">${article.links.map((title) => `<li><a href="#" data-article="${escapeHtml(title)}">${escapeHtml(title)}</a></li>`).join("")}</ul>`;
+// Outside casual mode, link words are drawn by CSS from a data attribute (see .nf in style.ts). Find in page only
+// searches real text, so it can never match a link; the link's aria-label keeps its name for screen readers and
+// voice control. Each text node is swapped in place, so formatting inside a link (italics and so on) stays put.
+function hideLinkText(root: HTMLElement) {
+  for (const link of root.querySelectorAll("a")) {
+    const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const label = link.textContent?.replace(/\s+/g, " ").trim();
+    if (!label) continue;
+    if (!link.hasAttribute("aria-label")) link.setAttribute("aria-label", label);
+    for (const text of texts) {
+      if (!text.data.trim()) continue;
+      const span = document.createElement("span");
+      span.className = "nf";
+      span.dataset.t = text.data;
+      text.replaceWith(span);
+    }
+  }
+}
+
+function ModeSwitch({ value, onChange, label = "Mode" }: { value: Rules; onChange: (rules: Rules) => void; label?: string }) {
+  return <div class="mode-switch" role="group" aria-label={label}>{RULES.map(([rules, name]) => <button type="button" aria-pressed={value === rules} onClick={() => onChange(rules)}>{name}</button>)}</div>;
 }
 function computeStats(runs: Run[]) {
   const finished = runs.filter((run) => run.outcome === "finished");
@@ -104,7 +137,7 @@ function computeStats(runs: Run[]) {
   const bestByPair = new Map<string, number>();
   const pairCounts = new Map<string, number>();
   for (const run of finished) {
-    const key = `${run.from}→${run.to}`;
+    const key = `${runRules(run)}:${run.from}→${run.to}`;
     pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
     bestByPair.set(key, Math.min(bestByPair.get(key) ?? Infinity, run.timeMs));
   }
@@ -250,7 +283,7 @@ export function App() {
   const pendingReplay = useRef(false);
   const pairView = route.page === "pair" && route.from && route.to ? { from: route.from, to: route.to } : null;
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
-  const dailyBoardData = client.useQuery("leaderboard", dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? dailyBoard(dayKey()) : "");
+  const dailyBoardData = client.useQuery("leaderboard", dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? dailyBoard(dayKey(), settings.rules) : "");
   const [phase, setPhase] = useState<"idle" | "running" | "done">("idle");
   const [article, setArticle] = useState<Article | null>(null);
   const [desc, setDesc] = useState({ from: "", to: "" });
@@ -380,7 +413,8 @@ export function App() {
   }, [query]);
   useEffect(() => {
     if (!article || !articleHost.current) return;
-    articleHost.current.innerHTML = article.html;
+    articleHost.current.innerHTML = settings.rules === "links" ? linkListHtml(article) : article.html;
+    if (settings.rules !== "classic") hideLinkText(articleHost.current);
     scrollRef.current?.scrollTo({ top: 0 });
     setSections([...articleHost.current.querySelectorAll<HTMLElement>("h2[id],h3[id]")].map((heading) => ({ id: heading.id, text: heading.textContent?.trim() ?? "", level: heading.tagName === "H2" ? 2 : 3 })));
     const banned = new Set(settings.banned.map(cleanTitle));
@@ -437,6 +471,56 @@ export function App() {
     window.addEventListener("keydown", onEsc, true);
     return () => { document.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onEsc, true); };
   }, [pairMenuOpen]);
+  // Find guard: outside casual mode, block every find shortcut and hide the article whenever the page loses focus.
+  // The browser's own find bar (opened from its menu, a toolbar or devtools) takes focus away from the page, so it
+  // can only ever search a hidden article, and hidden text never matches.
+  const guardFind = phase === "running" && settings.rules !== "classic";
+  const [shielded, setShielded] = useState(false);
+  useEffect(() => {
+    if (!guardFind) { setShielded(false); return; }
+    const check = () => setShielded(document.hidden || !document.hasFocus());
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      const mod = event.ctrlKey || event.metaKey;
+      const typing = (event.target as HTMLElement | null)?.matches?.("input, textarea, select") ?? false;
+      const find = (mod && (key === "f" || key === "g")) || key === "f3" || (!typing && !mod && !event.altKey && (key === "/" || key === "'"));
+      if (!find) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      setNotice(`find in page is off in ${rulesLabel(settings.rules)} mode.`);
+    };
+    check();
+    const poll = window.setInterval(check, 150);
+    window.addEventListener("blur", check); window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener("blur", check); window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [guardFind, settings.rules]);
+  const wasShielded = useRef(false);
+  useEffect(() => {
+    if (shielded) document.documentElement.dataset.findShield = "on";
+    else delete document.documentElement.dataset.findShield;
+    // Coming back from a lost focus: take the article out of the page and put the same nodes straight back. That
+    // drops any match or highlight a browser find bar kept, while scroll position, click handlers and images stay.
+    const host = articleHost.current, scroller = scrollRef.current;
+    if (wasShielded.current && !shielded && host && scroller) {
+      const top = scroller.scrollTop;
+      const nodes = [...host.childNodes];
+      host.replaceChildren();
+      host.append(...nodes);
+      scroller.scrollTop = top;
+    }
+    wasShielded.current = shielded;
+  }, [shielded]);
+  useEffect(() => {
+    if (guardFind) document.documentElement.dataset.findGuard = "on";
+    else delete document.documentElement.dataset.findGuard;
+  }, [guardFind]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
@@ -458,7 +542,6 @@ export function App() {
         else void deal();
         return;
       }
-      if (event.key === "f" && (event.ctrlKey || event.metaKey) && phase === "running" && !settings.find) { event.preventDefault(); return; }
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Enter" && phase === "idle") { event.preventDefault(); void start(); }
       if (event.key === "Enter" && phase === "done") { event.preventDefault(); void deal(); }
@@ -583,6 +666,7 @@ export function App() {
   function replayRun(run: Run) {
     pendingReplay.current = true;
     setModeOverride(run.mode);
+    if (runRules(run) !== settings.rules) update("rules", runRules(run));
     setPair({ from: run.steps[0]?.title ?? run.from, to: run.steps[run.steps.length - 1]?.title ?? run.to });
     setResult(null);
     setPhase("idle");
@@ -622,7 +706,7 @@ export function App() {
   }
   function end(outcome: Outcome, timeMs = Date.now() - startedAt, finalSteps = steps, autoNext = true) {
     if (phase !== "running") return;
-    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps, ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
+    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps, rules: settings.rules, ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
     const nextRuns = [run, ...runs].slice(0, 500); setRuns(nextRuns); setResult(run); setPhase("done"); setArticle(null); setNotice(""); document.documentElement.classList.remove("in-run");
     void saveRun(run.id, run.startedAt, JSON.stringify(run)).catch((error) => setNotice(error instanceof Error ? error.message : "Run saved here, but cloud sync failed."));
     if (outcome === "finished" && settings.finishSound) playTone("finish", settings.volume);
@@ -667,18 +751,20 @@ export function App() {
     {phase === "running" && page === "play" && article ? <div class="run-screen">
       {settings.hudPosition === "top" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
       <div class="article-stage">
+        {shielded && <div class="find-shield" role="status"><strong>article hidden</strong><span>The page lost focus, so the article is hidden until you come back. Find in page is off in {rulesLabel(settings.rules)} mode. The timer is still running.</span></div>}
         {settings.contents && <aside class={`contents-sidebar ${activeContents ? "contents-open" : ""}`}><button class="contents-close" onClick={() => setActiveContents(false)}>close</button><nav aria-label="Article contents"><button onClick={() => scrollRef.current?.scrollTo({ top: 0 })}>top</button>{sections.map((section) => <button class={section.level === 3 ? "nested-section" : ""} onClick={() => articleHost.current?.querySelector(`#${CSS.escape(section.id)}`)?.scrollIntoView()}>{section.text}</button>)}</nav></aside>}
         <div class="article-scroll" ref={scrollRef} aria-label="Article"><article class="wiki-page wiki-article"><main id="content" class="mw-body"><header class="mw-body-header vector-page-titlebar no-font-mode-scale"><h1 id="firstHeading" class="firstHeading mw-first-heading"><span class="mw-page-title-main">{article.title}</span></h1></header><div id="bodyContent" class="vector-body" aria-labelledby="firstHeading"><div id="mw-content-text" class="mw-body-content"><div class="wiki-body mw-content-ltr mw-parser-output" lang="en" dir="ltr" ref={articleHost}/></div></div></main><p class="article-credit">From Wikipedia, CC BY-SA 4.0.</p></article></div>
       </div>
       {settings.hudPosition === "bottom" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
     </div> : page === "play" ? <main class={`play-area ${zen ? "zen-area" : ""}`}>
       {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
-      {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {result.steps.length - 1} clicks{result.daily ? " · daily" : ""}</p>}
+      {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {plural(result.steps.length - 1, "click")}{result.daily ? " · daily" : ""}{runRules(result) !== "classic" ? ` · ${rulesLabel(runRules(result))}` : ""}</p>}
       {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: result.steps[0]?.title ?? result.from, to: result.steps[result.steps.length - 1]?.title ?? result.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link></div>}
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyBoardData && dailyBoardData.mine ? ` · ranked #${dailyBoardData.mine.rank} of ${dailyBoardData.mine.total}` : ""}</p>}
       {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run])} />}
       {phase === "done" && result && result.outcome === "finished" && <Leaderboard board={boardForRun(result)} heading={result.daily ? "daily leaderboard" : "pair leaderboard"} decimals={settings.timerDecimals} />}
       <section class="pair-picker" aria-label="Choose articles">
+        {!zen && <div class="play-mode-bar"><ModeSwitch value={settings.rules} onChange={(rules) => update("rules", rules)} /></div>}
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
         <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>copy link</button></div>}</div></div>
@@ -686,12 +772,12 @@ export function App() {
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); window.clearTimeout(saveTimer.current); saveTimer.current = window.setTimeout(() => void saveSettings(JSON.stringify(next)).catch(() => {}), 650); }} onClearRuns={() => { setRuns([]); void clearCloudRuns(); }}/>} 
-    {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} onStart={startPair} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
+    {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
     {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={!!cloud} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} />}
-    {page === "leaderboards" && phase !== "running" && <LeaderboardsPage date={route.date} runs={runs} decimals={settings.timerDecimals} />}
+    {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} />}
     {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
-    {page === "profile" && phase !== "running" && <AccountPage signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={() => { setRuns([]); void clearCloudRuns(); }} />}
+    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={() => { setRuns([]); void clearCloudRuns(); }} />}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
   </div>;
 }
@@ -747,7 +833,7 @@ function RunRow({ run, label, decimals, badge }: { run: Run; label: ComponentChi
   </Link>;
 }
 
-function AccountPage({ signedIn, name, stats, runs, legacyRuns, decimals, onClear }: { signedIn: boolean; name?: string | null; stats: Stats; runs: Run[]; legacyRuns: Set<string>; decimals: number; onClear: () => void }) {
+function AccountPage({ rules, signedIn, name, stats, runs, legacyRuns, decimals, onClear }: { rules: Rules; signedIn: boolean; name?: string | null; stats: Stats; runs: Run[]; legacyRuns: Set<string>; decimals: number; onClear: () => void }) {
   const [shown, setShown] = useState(30);
   const time = (ms: number | null) => (ms === null ? "—" : `${formatTime(ms, decimals)}s`);
   return <main class="content-page dash">
@@ -771,7 +857,7 @@ function AccountPage({ signedIn, name, stats, runs, legacyRuns, decimals, onClea
         <Section title="recent runs" aside={runs.length ? <span>{plural(runs.length, "run")}</span> : undefined}>
           <div class="panel">
             {runs.length === 0 ? <p class="leaderboard-empty">No runs yet. <Link to={{ page: "play" }}>Play one</Link>.</p> : <>
-              {runs.slice(0, shown).map((run) => <RunRow run={run} decimals={decimals} label={`${run.from} → ${run.to}`} badge={run.outcome === "finished" && stats.bestByPair.get(`${run.from}→${run.to}`) === run.timeMs ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}
+              {runs.slice(0, shown).map((run) => <RunRow run={run} decimals={decimals} label={`${run.from} → ${run.to}${runRules(run) !== "classic" ? ` · ${rulesLabel(runRules(run))}` : ""}`} badge={run.outcome === "finished" && stats.bestByPair.get(`${runRules(run)}:${run.from}→${run.to}`) === run.timeMs ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}
               {runs.length > shown && <button class="plain-button panel-more" onClick={() => setShown((n) => n + 30)}>show {Math.min(30, runs.length - shown)} more</button>}
             </>}
           </div>
@@ -779,7 +865,7 @@ function AccountPage({ signedIn, name, stats, runs, legacyRuns, decimals, onClea
         {runs.length > 0 && <button class="plain-button danger" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClear(); }}>clear run history</button>}
       </div>
       <div class="dash-col">
-        <Leaderboard panel board={dailyBoard(dayKey())} heading="today's daily" decimals={decimals} aside={<Link to={{ page: "leaderboards" }}>all leaderboards</Link>} />
+        <Leaderboard panel board={dailyBoard(dayKey(), rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} aside={<Link to={{ page: "leaderboards" }}>all leaderboards</Link>} />
       </div>
     </div>
   </main>;
@@ -796,7 +882,7 @@ function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onReplay }
   const slowest = Math.max(0, ...run.steps.map((step, i) => (i ? step.at - run.steps[i - 1].at : 0)));
   return <main class="content-page dash">
     <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "run", id: run.id }]]} title={pairTitle(from, to)}
-      meta={<>{new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {run.mode}{run.daily && <span class="chip">daily {run.daily}</span>}{legacyBroken && <span class="chip chip-warn">route no longer exists</span>}</>}
+      meta={<>{new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {run.mode} · {rulesLabel(runRules(run))}{run.daily && <span class="chip">daily {run.daily}</span>}{legacyBroken && <span class="chip chip-warn">route no longer exists</span>}</>}
       actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
     <dl class="panel stat-grid stat-strip">
       <div class="stat-hero"><dt>{finished ? "time" : "result"}</dt><dd>{finished ? `${formatTime(run.timeMs, decimals)}s` : run.outcome}</dd></div>
@@ -823,7 +909,8 @@ function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onReplay }
   </main>;
 }
 
-function LeaderboardsPage({ date, runs, decimals }: { date?: string; runs: Run[]; decimals: number }) {
+function LeaderboardsPage({ initialRules, date, runs, decimals }: { initialRules: Rules; date?: string; runs: Run[]; decimals: number }) {
+  const [rules, setRules] = useState<Rules>(initialRules);
   const today = dayKey();
   const day = date ?? today;
   const [daily, setDaily] = useState<{ status: "loading" | "failed" | "done"; pair: DailyPair | null }>({ status: "loading", pair: null });
@@ -839,24 +926,25 @@ function LeaderboardsPage({ date, runs, decimals }: { date?: string; runs: Run[]
   const played = useMemo(() => {
     const pairs = new Map<string, { from: string; to: string; best: number; count: number }>();
     for (const run of runs) {
-      if (run.outcome !== "finished") continue;
+      if (run.outcome !== "finished" || runRules(run) !== rules) continue;
       const from = run.steps[0]?.title ?? run.from, to = run.steps[run.steps.length - 1]?.title ?? run.to, key = `${from}|${to}`;
       const entry = pairs.get(key);
       if (entry) { entry.best = Math.min(entry.best, run.timeMs); entry.count++; }
       else pairs.set(key, { from, to, best: run.timeMs, count: 1 });
     }
     return [...pairs.values()].slice(0, 15);
-  }, [runs]);
+  }, [runs, rules]);
   const dayNav = <nav class="day-nav" aria-label="Choose a day">
     <Link class="day-step" to={{ page: "leaderboards", date: shift(-1) }} aria-label="previous day" title="previous day">←</Link>
     <span class="day-label">{label}{day !== today && <small>{day}</small>}</span>
     {day < today ? <Link class="day-step" to={shift(1) === today ? { page: "leaderboards" } : { page: "leaderboards", date: shift(1) }} aria-label="next day" title="next day">→</Link> : <span class="day-step day-step-off" aria-hidden="true">→</span>}
   </nav>;
   return <main class="content-page dash">
-    <PageHead crumbs={[["play", { page: "play" }], ["leaderboards", { page: "leaderboards" }]]} title="leaderboards" meta="One daily pair for everyone, plus a board for every pair anyone has finished." />
+    <PageHead crumbs={[["play", { page: "play" }], ["leaderboards", { page: "leaderboards" }]]} title="leaderboards" meta="One daily pair for everyone, plus a board for every pair anyone has finished. Each mode has its own boards."
+      actions={<ModeSwitch value={rules} onChange={setRules} label="Leaderboard mode" />} />
     <div class="dash-grid">
       <div class="dash-col">
-        <Section title="daily" aside={dayNav}>
+        <Section title={`daily · ${rulesLabel(rules)}`} aside={dayNav}>
           <div class="panel">
             {day > today ? <p class="leaderboard-empty">That day hasn't happened yet.</p> : <>
               <div class="daily-pair-card">
@@ -865,15 +953,15 @@ function LeaderboardsPage({ date, runs, decimals }: { date?: string; runs: Run[]
                   <span class="daily-pair-sub">{day === today ? "today's daily pair" : `daily pair for ${label}`}</span>
                 </> : <span class="daily-pair-sub">{daily.status === "failed" ? "The daily pair for this day couldn't be loaded." : "loading the daily pair…"}</span>}
               </div>
-              <LeaderboardBody board={dailyBoard(day)} decimals={decimals} />
+              <LeaderboardBody board={dailyBoard(day, rules)} decimals={decimals} />
             </>}
           </div>
         </Section>
       </div>
       <div class="dash-col">
-        <Section title="your pairs" aside={played.length ? <span>best · finishes</span> : undefined}>
+        <Section title={`your pairs · ${rulesLabel(rules)}`} aside={played.length ? <span>best · finishes</span> : undefined}>
           <div class="panel">
-            {played.length === 0 ? <p class="leaderboard-empty">Finish a run and its pair shows up here, with a link to its leaderboard.</p> : played.map((entry) => <Link class="history-row" to={{ page: "pair", from: entry.from, to: entry.to }}><span>{entry.from} → {entry.to}</span><span>{formatTime(entry.best, decimals)}s</span><span>{entry.count}×</span></Link>)}
+            {played.length === 0 ? <p class="leaderboard-empty">Finish a run in {rulesLabel(rules)} mode and its pair shows up here, with a link to its leaderboard.</p> : played.map((entry) => <Link class="history-row" to={{ page: "pair", from: entry.from, to: entry.to }}><span>{entry.from} → {entry.to}</span><span>{formatTime(entry.best, decimals)}s</span><span>{entry.count}×</span></Link>)}
           </div>
         </Section>
       </div>
@@ -890,7 +978,7 @@ async function shortestPaths(source: string, target: string) {
 
 const plural = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
 
-function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, onStart, onCopy }: { from: string; to: string; runs: Run[]; decimals: number; dailyPair: DailyPair | null; legacyRuns: Set<string>; onStart: (from: string, to: string) => void; onCopy: (from: string, to: string) => void }) {
+function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rules, onRules, onStart, onCopy }: { from: string; to: string; runs: Run[]; decimals: number; dailyPair: DailyPair | null; legacyRuns: Set<string>; rules: Rules; onRules: (rules: Rules) => void; onStart: (from: string, to: string) => void; onCopy: (from: string, to: string) => void }) {
   const [ends, setEnds] = useState<{ from: Article; to: Article } | null>(null);
   const [error, setError] = useState("");
   const [desc, setDesc] = useState({ from: "", to: "" });
@@ -911,7 +999,7 @@ function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, onStart, on
   }, [from, to]);
 
   const F = ends?.from.title ?? from, T = ends?.to.title ?? to;
-  const mine = runs.filter((run) => (run.steps[0]?.title ?? run.from) === F && (run.outcome === "finished" ? run.steps[run.steps.length - 1]?.title === T : run.to === T || cleanTitle(run.to) === cleanTitle(T)));
+  const mine = runs.filter((run) => runRules(run) === rules && (run.steps[0]?.title ?? run.from) === F && (run.outcome === "finished" ? run.steps[run.steps.length - 1]?.title === T : run.to === T || cleanTitle(run.to) === cleanTitle(T)));
   const finished = mine.filter((run) => run.outcome === "finished");
   const times = finished.map((run) => run.timeMs).sort((a, b) => a - b);
   const best = finished.length ? finished.reduce((a, b) => (b.timeMs < a.timeMs ? b : a)) : null;
@@ -928,14 +1016,14 @@ function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, onStart, on
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["pair", { page: "pair", from: F, to: T }]]} title={pairTitle(F, T)}
       meta={isDaily ? <span class="chip">today's daily pair</span> : undefined}
-      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>copy link</button></>} />
+      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>copy link</button><ModeSwitch value={rules} onChange={onRules} /></>} />
     {error ? <div class="panel"><p class="pair-error">{error}</p></div> : <div class="dash-grid">
       <div class="dash-col">
-        {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date)} heading="today's daily leaderboard" decimals={decimals} />}
-        <Leaderboard panel board={pairBoard(F, T)} heading="pair leaderboard" decimals={decimals} />
-        <Section title="your runs" aside={mine.length ? <span>{plural(mine.length, "attempt")}</span> : undefined}>
+        {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date, rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} />}
+        <Leaderboard panel board={pairBoard(F, T, rules)} heading={`pair leaderboard · ${rulesLabel(rules)}`} decimals={decimals} />
+        <Section title={`your runs · ${rulesLabel(rules)}`} aside={mine.length ? <span>{plural(mine.length, "attempt")}</span> : undefined}>
           <div class="panel">
-            {mine.length === 0 ? <p class="leaderboard-empty">You haven't played this pair yet.</p> : <>
+            {mine.length === 0 ? <p class="leaderboard-empty">You haven't played this pair in {rulesLabel(rules)} mode yet.</p> : <>
               <dl class="stat-grid stat-grid-tight">
                 <div class="stat-hero"><dt>best</dt><dd>{best ? `${formatTime(best.timeMs, decimals)}s` : "—"}{best && legacyRuns.has(best.id) ? <small> legacy</small> : null}</dd></div>
                 <div><dt>median</dt><dd>{times.length ? `${formatTime(times[Math.floor(times.length / 2)], decimals)}s` : "—"}</dd></div>
