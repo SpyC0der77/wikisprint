@@ -51,10 +51,16 @@ function parseRun(payload: string): ParsedRun | null {
 
 const rulesPrefix = (rules: string) => (rules === "classic" ? "" : `${rules}/`);
 
-function playerName(identity: { userId: string; displayName?: string | null }) {
+const guestName = (userId: string) => `guest-${userId.slice(-4)}`;
+
+/** Lakebed names every default guest "Guest", so guests get a short id-based name to tell them apart. */
+function playerName(identity: { userId: string; displayName?: string | null; isGuest?: boolean }) {
   const name = (identity.displayName ?? "").trim().slice(0, 80);
-  return name || `guest-${identity.userId.slice(-4)}`;
+  return !name || (identity.isGuest && name === "Guest") ? guestName(identity.userId) : name;
 }
+
+/** Board and race rows saved before guests got distinct names still read "Guest". */
+const shownName = (name: string, ownerId: string) => (name === "Guest" ? guestName(ownerId) : name);
 
 function toBase64Url(bytes: ArrayBuffer) {
   let text = "";
@@ -380,7 +386,7 @@ export default capsule({
         const rank = faster + 1;
         mine = { rank, total, timeMs: mineRow.timeMs, beatenPct: total > 0 ? Math.round(((total - rank) / total) * 100) : 0 };
       }
-      return { entries: rows.map((row) => ({ name: row.name, timeMs: row.timeMs, clicks: row.clicks, mine: row.ownerId === userId })), total, mine };
+      return { entries: rows.map((row) => ({ name: shownName(row.name, row.ownerId), timeMs: row.timeMs, clicks: row.clicks, mine: row.ownerId === userId })), total, mine };
     }),
     race: query(async (ctx, code: string): Promise<RaceView | null> => {
       const { userId } = ctx.auth.requireIdentity();
@@ -396,7 +402,7 @@ export default capsule({
         isHost: race.hostId === userId,
         joined: racers.some((racer) => racer.ownerId === userId),
         racers: racers.map((racer) => ({
-          name: racer.name,
+          name: shownName(racer.name, racer.ownerId),
           clicks: racer.clicks,
           current: racer.current,
           status: racer.status,
