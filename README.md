@@ -24,6 +24,7 @@ npx lakebed build
 - `client/race.tsx` contains the race lobby, countdown, standings, and in-run opponent strip.
 - `shared/daily.ts` holds the daily-pair seed and race constants used by both sides.
 - `shared/budget.ts` defines the write-budget levels, and `client/sync.ts` the outbox that follows them.
+- `client/history.ts` packs and reads a signed-in player's run-history file.
 - `lib/popular.json` and `public/pools/wide.json` provide the random article pools.
 
 ## Leaderboard checks
@@ -57,3 +58,12 @@ A Lakebed deploy gets 1000 writes (mutations, writable endpoints included) a day
 The outbox also sends when 25 runs are waiting or the tab is hidden. If a send fails (offline, or out of writes for the day), everything stays queued for later.
 
 The browser fetches Wikipedia articles directly. Lakebed stores run history and settings; it does not proxy article traffic.
+
+## Where runs are stored
+
+The database holds 1 MiB for the whole deploy, so run histories don't live there:
+
+- **Signed-in players** keep their full history in one gzipped JSON file in Lakebed object storage. It's private, and the browser uploads it, because only signed-in players can upload and the server has no storage API. The `histories` table holds a pointer to it. A new file only replaces the one the device last read, so if another device saved in between, the server answers `conflict` and this device reads the newer file, merges, and uploads again. Replaced files are deleted.
+- **Guests** keep their full history on their device. The server keeps their newest 50 runs as a backup. When a guest signs in, those runs and everything on the device go into their new history file.
+
+Leaderboard scores, settings, and races stay in the database; they're small.

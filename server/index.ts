@@ -52,6 +52,9 @@ function parseRun(payload: string): ParsedRun | null {
 
 /** Most runs one sync call takes; the client splits bigger uploads. */
 const SYNC_RUNS = 100;
+/** Runs kept in the database for a guest. Guests can't upload files, so their full history lives on their device. */
+const GUEST_RUNS = 50;
+const HISTORY_KEY_RE = /^private\/[A-Za-z0-9_-]{8,200}$/;
 const DAY_MS = 86_400_000;
 
 const rulesPrefix = (rules: string) => (rules === "classic" ? "" : `${rules}/`);
@@ -391,6 +394,15 @@ export default capsule({
     })
       .index("by_code", ["code"])
       .index("by_code_owner", ["code", "ownerId"]),
+    // A signed-in player's full run history is one private file in object storage (uploaded from their browser);
+    // this row points at it. Such players keep no rows in runs.
+    histories: table({
+      ownerId: userId(),
+      key: string(),
+      url: string(),
+      count: number(),
+      savedAt: number(),
+    }).index("by_owner", ["ownerId"]),
     // Today's write count, split over a few rows (see countWrite), and who wrote: the budget reads both.
     usage: table({
       date: string(),
@@ -459,11 +471,16 @@ export default capsule({
   queries: {
     myData: query(async (ctx) => {
       const { userId } = ctx.auth.requireIdentity();
-      const [runs, settings] = await Promise.all([
+      const [runs, settings, history] = await Promise.all([
         ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).order("desc").take(500),
         ctx.db.settings.withIndex("by_owner", (q) => q.eq("ownerId", userId)).first(),
+        ctx.db.histories.withIndex("by_owner", (q) => q.eq("ownerId", userId)).first(),
       ]);
-      return { runs: runs.map(({ payload }) => payload), settings: settings?.payload ?? null };
+      return {
+        runs: runs.map(({ payload }) => payload),
+        settings: settings?.payload ?? null,
+        history: history ? { key: history.key, url: history.url, count: history.count } : null,
+      };
     }),
     leaderboard: query(async (ctx, board: string) => {
       const { userId } = ctx.auth.requireIdentity();
@@ -509,11 +526,11 @@ export default capsule({
      * Everything a player's device saves, sent together to spare the deploy's daily writes: runs the server lacks
      * (each with a finish token if it was ranked at its finish), checked-route verdicts, and settings.
      */
-    sync: mutation(async (ctx, batch: string): Promise<{ saved: number }> => {
+    sync: mutation(async (ctx, batch: string): Promise<{ saved: number; history: "ok" | "conflict" | null }> => {
       const identity = ctx.auth.requireIdentity();
       const { userId } = identity;
       if (batch.length > 600_000) throw new Error("Too much to save at once.");
-      let data: { runs?: unknown; verdicts?: unknown; settings?: unknown };
+      let data: { runs?: unknown; verdicts?: unknown; settings?: unknown; history?: unknown };
       try { data = JSON.parse(batch); } catch { throw new Error("Invalid sync data."); }
       const items = Array.isArray(data?.runs) ? data.runs as Record<string, unknown>[] : [];
       const verdicts = Array.isArray(data?.verdicts) ? data.verdicts as Record<string, unknown>[] : [];
@@ -522,15 +539,36 @@ export default capsule({
       await ensureSecret(ctx);
       const secret = await readSecret(ctx);
       const name = playerName(identity);
+      // A new history file replaces the one the device last read, and only that one, so two devices can't overwrite
+      // each other's runs: on a conflict the device reads the newer file, merges, and uploads again.
+      let fileRow = await ctx.db.histories.withIndex("by_owner", (q) => q.eq("ownerId", userId)).first();
+      let historyResult: "ok" | "conflict" | null = null;
+      const history = data.history as { key?: unknown; url?: unknown; count?: unknown; replaces?: unknown } | undefined;
+      if (history && identity.isSignedIn) {
+        const { key, url, count, replaces } = history;
+        const valid = typeof key === "string" && HISTORY_KEY_RE.test(key) && typeof url === "string" && url.length <= 600 && /^https?:\/\//.test(url)
+          && typeof count === "number" && Number.isFinite(count) && count >= 0 && (replaces === null || typeof replaces === "string");
+        if (!valid) historyResult = "conflict";
+        else if ((fileRow?.key ?? null) !== replaces) historyResult = "conflict";
+        else {
+          const values = { key, url, count: Math.round(count), savedAt: Date.now() };
+          if (fileRow) await ctx.db.histories.update(fileRow.id, values);
+          else fileRow = await ctx.db.histories.insert({ ownerId: userId, ...values });
+          historyResult = "ok";
+        }
+      }
+      // Players with a history file keep their runs there; any rows left from before it are now in the file.
+      const hasFile = !!fileRow;
       const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
-      const byRunId = new Map(rows.map((row) => [row.runId, row]));
-      const kept = rows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
+      if (hasFile && historyResult === "ok") for (const row of rows) await ctx.db.runs.delete(row.id);
+      const byRunId = new Map(hasFile && historyResult === "ok" ? [] : rows.map((row) => [row.runId, row]));
+      const kept = hasFile ? [] : rows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
       let saved = 0;
       for (const item of items) {
         const { runId, startedAt, payload, finish, boards } = item ?? {};
         if (typeof runId !== "string" || runId.length > 80) continue;
         if (typeof startedAt !== "number" || !Number.isFinite(startedAt) || typeof payload !== "string" || payload.length > 64_000) continue;
-        if (!byRunId.has(runId)) {
+        if (!hasFile && !byRunId.has(runId)) {
           const row = await ctx.db.runs.insert({ ownerId: userId, runId, startedAt, payload });
           byRunId.set(runId, row);
           kept.push({ id: row.id, startedAt });
@@ -549,14 +587,19 @@ export default capsule({
           if (daily && !(await storedDaily(ctx, daily[1]))) await ctx.db.dailies.insert({ date: daily[1], from: run.steps[0].title, to: run.steps[run.steps.length - 1].title });
         }
       }
-      // Keep each player's newest 500 runs.
-      if (kept.length > 500) {
+      // A guest's database copy is a small backup: their newest runs. The full history stays on their device.
+      if (kept.length > GUEST_RUNS) {
         kept.sort((a, b) => b.startedAt - a.startedAt);
-        for (const old of kept.slice(500)) { await ctx.db.runs.delete(old.id); }
+        for (const old of kept.slice(GUEST_RUNS)) { await ctx.db.runs.delete(old.id); byRunId.forEach((row, runId) => { if (row.id === old.id) byRunId.delete(runId); }); }
       }
       for (const verdict of verdicts) {
         const { runId, broken, at } = verdict ?? {};
         if (typeof runId !== "string" || typeof broken !== "boolean" || typeof at !== "number" || !Number.isFinite(at) || at <= 0) continue;
+        // A route that no longer checks out comes off the boards, wherever the run itself is kept.
+        if (broken) {
+          const scoreRows = await ctx.db.scores.withIndex("by_run", (q) => q.eq("runId", runId)).take(10);
+          for (const score of scoreRows) if (score.ownerId === userId) await ctx.db.scores.delete(score.id);
+        }
         const row = byRunId.get(runId);
         if (!row) continue;
         try {
@@ -566,10 +609,6 @@ export default capsule({
           if (broken) payload.legacy = true;
           else delete payload.legacy;
           await ctx.db.runs.update(row.id, { payload: JSON.stringify(payload) });
-          if (broken) {
-            const scoreRows = await ctx.db.scores.withIndex("by_run", (q) => q.eq("runId", runId)).take(10);
-            for (const score of scoreRows) await ctx.db.scores.delete(score.id);
-          }
         } catch { /* only ever written by our own client as JSON */ }
       }
       if (typeof data.settings === "string" && data.settings.length <= 64_000) {
@@ -581,15 +620,19 @@ export default capsule({
           await ctx.db.settings.insert({ ownerId: userId, payload: data.settings });
         }
       }
-      return { saved };
+      return { saved, history: historyResult };
     }),
-    clearRuns: mutation(async (ctx) => {
+    /** Deletes the player's runs and scores. Returns the history file's key so the browser can delete the file. */
+    clearRuns: mutation(async (ctx): Promise<string | null> => {
       const { userId } = ctx.auth.requireIdentity();
       await countWrite(ctx, userId);
       const rows = await ctx.db.runs.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(500);
       for (const row of rows) await ctx.db.runs.delete(row.id);
+      const fileRow = await ctx.db.histories.withIndex("by_owner", (q) => q.eq("ownerId", userId)).first();
+      if (fileRow) await ctx.db.histories.delete(fileRow.id);
       const scoreRows = await ctx.db.scores.withIndex("by_owner", (q) => q.eq("ownerId", userId)).take(1000);
       for (const score of scoreRows) await ctx.db.scores.delete(score.id);
+      return fileRow?.key ?? null;
     }),
 
     // ---------- races ----------

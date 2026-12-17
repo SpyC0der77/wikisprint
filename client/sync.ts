@@ -55,17 +55,28 @@ function loadBox(): Box {
 
 export type Outbox = ReturnType<typeof createOutbox>;
 
-export function createOutbox(send: (batch: string) => Promise<unknown>) {
+/** Lets the app add fields to a sync (a new history file) and hear how it went. */
+export type OutboxHooks = {
+  /** True when the app has something to send even with the outbox empty. */
+  pending?: () => boolean;
+  /** Extra fields for the next sync, or null. A throw skips them for this send. */
+  prepare?: () => Promise<Record<string, unknown> | null>;
+  sent?: (result: unknown, extra: Record<string, unknown> | null) => void;
+  failed?: (extra: Record<string, unknown> | null) => void;
+};
+
+export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: OutboxHooks = {}) {
   let box = loadBox();
   let timer: number | undefined;
   let dueAt = Infinity;
   let sending = false;
   const persist = () => { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(box)); } catch {} };
   const empty = () => !box.runs.length && !box.verdicts.length && box.settings === undefined;
+  const idle = () => empty() && !hooks.pending?.();
 
   /** Sends within `delay`, or sooner if a send is already due sooner. */
   function within(delay: number) {
-    if (empty()) return;
+    if (idle()) return;
     const at = Date.now() + Math.max(0, delay);
     if (at >= dueAt) return;
     dueAt = at;
@@ -81,8 +92,12 @@ export function createOutbox(send: (batch: string) => Promise<unknown>) {
   async function flush() {
     window.clearTimeout(timer);
     dueAt = Infinity;
-    if (sending || empty()) return;
+    if (sending || idle()) return;
     sending = true;
+    let extra: Record<string, unknown> | null = null;
+    try { extra = (await hooks.prepare?.()) ?? null; } catch { extra = null; }
+    // Nothing queued and the extra couldn't be prepared: a sync now would spend a write on nothing.
+    if (empty() && !extra) { sending = false; within(Math.max(60_000, budget.flushMs)); return; }
     const runs: OutRun[] = [];
     let size = 0;
     for (const run of box.runs) {
@@ -93,7 +108,8 @@ export function createOutbox(send: (batch: string) => Promise<unknown>) {
     const verdicts = box.verdicts.slice(0, 200);
     const settings = box.settings;
     try {
-      await send(JSON.stringify({ runs, verdicts, ...(settings !== undefined ? { settings } : {}) }));
+      const result = await send(JSON.stringify({ runs, verdicts, ...(settings !== undefined ? { settings } : {}), ...(extra ?? {}) }));
+      hooks.sent?.(result, extra);
       const sentRuns = new Set(runs.map((run) => run.runId));
       box = {
         runs: box.runs.filter((run) => !sentRuns.has(run.runId)),
@@ -105,9 +121,10 @@ export function createOutbox(send: (batch: string) => Promise<unknown>) {
       if (!empty()) box.since = Date.now();
       persist();
       sending = false;
-      if (!empty()) within(runs.length >= MAX_RUNS_PER_SYNC ? 1_000 : budget.flushMs);
+      if (!idle()) within(runs.length >= MAX_RUNS_PER_SYNC ? 1_000 : budget.flushMs);
     } catch {
       // Offline, or the deploy is out of writes for today: keep everything and try again later.
+      hooks.failed?.(extra);
       sending = false;
       within(Math.max(60_000, budget.flushMs));
     }
@@ -115,6 +132,8 @@ export function createOutbox(send: (batch: string) => Promise<unknown>) {
 
   return {
     flush,
+    /** Something outside the outbox (see hooks.pending) wants sending within `delay`. */
+    poke: within,
     /** A run just played. Urgent when it changes a board people can see. */
     addRun(run: OutRun, urgent: boolean) {
       box.runs = [...box.runs.filter((queued) => queued.runId !== run.runId), run];
@@ -145,7 +164,7 @@ export function createOutbox(send: (batch: string) => Promise<unknown>) {
     },
     /** After a page load: send what an earlier visit left waiting, sooner if it has waited its full time already. */
     resume() {
-      if (empty()) return;
+      if (idle()) return;
       const waited = Date.now() - (box.since ?? Date.now());
       within(Math.max(3_000, budget.flushMs - waited));
     },

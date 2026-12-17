@@ -6,6 +6,7 @@ import popular from "../lib/popular.json";
 import { THEMES } from "../shared/themes";
 import { RACE_CODE_RE, dailyCandidates } from "../shared/daily";
 import { checkRun, createOutbox, currentBudget, identityHeaders, noteBudget } from "./sync";
+import { packHistory, readHistory } from "./history";
 import { RaceHud, RacePage, raceStyles } from "./race";
 import { styles } from "./style";
 import { ARTICLE_FONTS, DEFAULTS, UI_FONTS, cleanSettings, type Settings } from "./settings-data";
@@ -102,6 +103,12 @@ const readLocal = (): { runs: Run[]; settings: Settings } => {
   } catch { return { runs: [], settings: DEFAULTS }; }
 };
 const writeLocal = (runs: Run[], settings: Settings) => { try { localStorage.setItem(KEY, JSON.stringify({ runs: runs.slice(0, 500), settings })); } catch {} };
+/** Runs a guest keeps in the database (the server's GUEST_RUNS). */
+const GUEST_SERVER_RUNS = 50;
+/** Every run from all sources, newest first; a later source wins for the same run id. */
+function mergeRuns(...sources: Run[][]): Run[] {
+  return [...new Map(sources.flat().map((run) => [run.id, run])).values()].sort((a, b) => b.startedAt - a.startedAt);
+}
 let serverOffset = 0;
 export const getServerOffset = () => serverOffset;
 /** Server time plus a signed start token. The server ranks a run only if it carries one, and never as faster than its own clock. */
@@ -290,13 +297,26 @@ export function App() {
   const sync = client.useMutation("sync");
   const syncRef = useRef(sync);
   syncRef.current = sync;
+  // A signed-in player's history file (see history.ts). key: the file this device's runs include. dirty: runs
+  // changed since. base: the runs list last known to match the file, so loading it doesn't count as a change.
+  // ready: the file was read (or there is none), so uploading can't lose runs.
+  const historyFile = useRef<{ key: string | null; ready: boolean; dirty: boolean; version: number; base: Run[] | null; upload: { key: string; version: number } | null }>({ key: null, ready: false, dirty: false, version: 0, base: null, upload: null });
+  const runsRef = useRef<Run[]>([]);
+  const cloudRef = useRef<typeof cloud>(undefined);
+  const signedInRef = useRef(false);
   // Saves wait here and go out together (see sync.ts): the deploy's daily writes are shared by every player.
-  const outbox = useMemo(() => createOutbox((batch) => syncRef.current(batch)), []);
+  const outbox = useMemo(() => createOutbox((batch) => syncRef.current(batch), {
+    pending: () => signedInRef.current && historyFile.current.dirty,
+    prepare: prepareHistory,
+    sent: historySent,
+    failed: (extra) => { if (extra?.history) dropUpload(); },
+  }), []);
   const [dailyPlace, setDailyPlace] = useState<{ date: string; rules: Rules; rank: number; total: number } | null>(null);
   const [route, setRoute] = useState<Route>(() => routeFromPath(location.pathname));
   const page = route.page;
   const [settings, setSettings] = useState<Settings>(saved.current.settings);
   const [runs, setRuns] = useState<Run[]>(saved.current.runs);
+  runsRef.current = runs;
   const [modeOverride, setModeOverride] = useState<Mode | null>(null);
   const mode = modeOverride ?? settings.defaultMode;
   const [pair, setPair] = useState(pairFromUrl);
@@ -429,6 +449,8 @@ export function App() {
     const clear = window.setTimeout(() => setNotice(""), 4500);
     return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
   }, [notice]);
+  // Learn the server's write-budget level (and clock offset) up front: it sets how long saves wait.
+  useEffect(() => { void serverStamp(); }, []);
   // Send what's waiting when the tab is hidden: the player may be leaving, and the send replaces the timed one.
   useEffect(() => {
     const onHide = () => { if (document.visibilityState === "hidden") void outbox.flush(); };
@@ -437,24 +459,48 @@ export function App() {
   }, []);
   // Whenever runs change (load, cloud merge, a finished run), recheck PB candidates whose verdict is stale.
   useEffect(() => { void ensureLegacyChecked(pbCandidates(runs)); }, [runs]);
+  cloudRef.current = cloud;
+  signedInRef.current = auth.isSignedIn;
   useEffect(() => {
     if (!cloud || identityLoaded.current) return;
     identityLoaded.current = true;
-    const serverRuns = cloud.runs.map((payload) => { try { return JSON.parse(payload) as Run; } catch { return null; } }).filter((run): run is Run => !!run);
-    const merged = [...new Map([...serverRuns, ...saved.current.runs].map((run) => [run.id, run])).values()].sort((a, b) => b.startedAt - a.startedAt).slice(0, 500);
-    setRuns(merged);
-    // Queue only the runs the server is missing; the outbox sends them in batches.
-    const onServer = new Set(serverRuns.map((run) => run.id));
-    for (const run of serverRuns) if (typeof run.legacyAt === "number") serverLegacyAt.current.set(run.id, run.legacyAt);
-    outbox.addMissing(merged.filter((run) => !onServer.has(run.id)).map((run) => ({ runId: run.id, startedAt: run.startedAt, payload: JSON.stringify(run) })));
-    // Settings changed here and not yet sent beat the cloud copy.
-    if (outbox.pendingSettings() !== undefined) { /* keep this device's settings */ }
-    else if (cloud.settings) {
-      try { const synced = cleanSettings(JSON.parse(cloud.settings)); setSettings(synced); }
-      catch { /* use local defaults */ }
-    } else if (saved.current.settings !== DEFAULTS) outbox.setSettings(JSON.stringify(saved.current.settings));
-    outbox.resume();
+    void (async () => {
+      const serverRuns = cloud.runs.map((payload) => { try { return JSON.parse(payload) as Run; } catch { return null; } }).filter((run): run is Run => !!run);
+      let fileRuns: Run[] = [];
+      let fileRead = !cloud.history;
+      if (cloud.history) {
+        try { fileRuns = await readHistory<Run>(cloud.history.url); fileRead = true; historyFile.current.key = cloud.history.key; }
+        catch { /* not readable now: never upload over it (the server would refuse anyway); retried at the next save */ }
+      }
+      const merged = mergeRuns(fileRuns, serverRuns, saved.current.runs);
+      setRuns(merged);
+      for (const run of serverRuns) if (typeof run.legacyAt === "number") serverLegacyAt.current.set(run.id, run.legacyAt);
+      if (auth.isSignedIn) {
+        // Everything goes in the history file. Upload when this device or the database has runs the file lacks.
+        const inFile = new Set(fileRuns.map((run) => run.id));
+        historyFile.current.base = merged;
+        historyFile.current.ready = fileRead;
+        if (fileRead && (serverRuns.length > 0 || merged.some((run) => !inFile.has(run.id)))) markHistoryDirty();
+      } else {
+        // Guests keep their newest runs in the database as a backup; queue only those the server lacks.
+        const onServer = new Set(serverRuns.map((run) => run.id));
+        outbox.addMissing(merged.slice(0, GUEST_SERVER_RUNS).filter((run) => !onServer.has(run.id)).map((run) => ({ runId: run.id, startedAt: run.startedAt, payload: JSON.stringify(run) })));
+      }
+      // Settings changed here and not yet sent beat the cloud copy.
+      if (outbox.pendingSettings() !== undefined) { /* keep this device's settings */ }
+      else if (cloud.settings) {
+        try { const synced = cleanSettings(JSON.parse(cloud.settings)); setSettings(synced); }
+        catch { /* use local defaults */ }
+      } else if (saved.current.settings !== DEFAULTS) outbox.setSettings(JSON.stringify(saved.current.settings));
+      outbox.resume();
+    })();
   }, [cloud]);
+  // A signed-in player's runs changed (a run, a route verdict): the history file needs a new copy.
+  useEffect(() => {
+    if (!auth.isSignedIn || !historyFile.current.ready || runs === historyFile.current.base) return;
+    historyFile.current.base = runs;
+    markHistoryDirty();
+  }, [runs]);
   useEffect(() => { if (phase !== "running") return; const timer = window.setInterval(() => setNow(Date.now()), 80); const limit = settings.timeLimit ? window.setTimeout(() => end("time", settings.timeLimit * 1000), settings.timeLimit * 1000) : undefined; return () => { clearInterval(timer); if (limit) clearTimeout(limit); }; }, [phase, settings.timeLimit]);
   useEffect(() => {
     const timer = window.setTimeout(async () => {
@@ -701,6 +747,57 @@ export function App() {
     try { await navigator.clipboard.writeText(text); setNotice(message); }
     catch { setNotice(text); }
   }
+  function markHistoryDirty() {
+    historyFile.current.dirty = true;
+    historyFile.current.version++;
+    outbox.poke(currentBudget().flushMs);
+  }
+  /** Uploads a new history file for the next sync. If another device saved a newer one, merges it in first. */
+  async function prepareHistory(): Promise<Record<string, unknown> | null> {
+    if (!signedInRef.current || !historyFile.current.ready || !historyFile.current.dirty) return null;
+    const current = cloudRef.current?.history ?? null;
+    if (!current) historyFile.current.key = null;
+    else if (current.key !== historyFile.current.key) {
+      const theirs = await readHistory<Run>(current.url);
+      const merged = mergeRuns(theirs, runsRef.current);
+      runsRef.current = merged;
+      historyFile.current.base = merged;
+      setRuns(merged);
+      historyFile.current.key = current.key;
+    }
+    const all = runsRef.current;
+    const version = historyFile.current.version;
+    const uploaded = await client.storage.upload(await packHistory(all));
+    historyFile.current.upload = { key: uploaded.key, version };
+    return { history: { key: uploaded.key, url: uploaded.url, count: all.length, replaces: historyFile.current.key } };
+  }
+  function historySent(result: unknown, extra: Record<string, unknown> | null) {
+    const upload = historyFile.current.upload;
+    if (!extra?.history || !upload) return;
+    historyFile.current.upload = null;
+    if ((result as { history?: unknown } | null)?.history === "ok") {
+      const old = historyFile.current.key;
+      historyFile.current.key = upload.key;
+      if (old && old !== upload.key) void client.storage.delete(old).catch(() => {});
+      if (historyFile.current.version === upload.version) historyFile.current.dirty = false;
+    } else {
+      // Another device saved first. Drop this upload; the next send reads their file, merges, and uploads again.
+      void client.storage.delete(upload.key).catch(() => {});
+      outbox.poke(5_000);
+    }
+  }
+  function dropUpload() {
+    const upload = historyFile.current.upload;
+    historyFile.current.upload = null;
+    if (upload) void client.storage.delete(upload.key).catch(() => {});
+  }
+  function clearAllRuns() {
+    const none: Run[] = [];
+    setRuns(none);
+    outbox.clearRuns();
+    historyFile.current = { key: null, ready: historyFile.current.ready, dirty: false, version: historyFile.current.version + 1, base: none, upload: null };
+    void clearCloudRuns().then((key) => { if (key) void client.storage.delete(key).catch(() => {}); }).catch(() => {});
+  }
   async function ensureLegacyChecked(candidates: Run[]) {
     for (const run of candidates) {
       if (checkingLegacy.current.has(run.id)) continue;
@@ -784,7 +881,7 @@ export function App() {
   function end(outcome: Outcome, timeMs = Date.now() - startedAt, finalSteps = steps, autoNext = true) {
     if (phase !== "running") return;
     const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt, timeMs: Math.round(timeMs), outcome, steps: finalSteps, rules: activeRules, ...(runStart.current ? { start: runStart.current } : {}), ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
-    const nextRuns = [run, ...runs].slice(0, 500); setRuns(nextRuns); setResult(run); setPhase("done"); setArticle(null); setNotice(""); document.documentElement.classList.remove("in-run");
+    const nextRuns = [run, ...runs]; setRuns(nextRuns); setResult(run); setPhase("done"); setArticle(null); setNotice(""); document.documentElement.classList.remove("in-run");
     void saveFinishedRun(run);
     if (outcome === "finished" && settings.finishSound) playTone("finish", settings.volume);
     const code = racing.current;
@@ -921,7 +1018,7 @@ export function App() {
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
-    {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); outbox.setSettings(JSON.stringify(next)); }} onClearRuns={() => { setRuns([]); outbox.clearRuns(); void clearCloudRuns(); }}/>} 
+    {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); outbox.setSettings(JSON.stringify(next)); }} onClearRuns={clearAllRuns}/>} 
     {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onRace={(from, to) => void newRace(from, to)} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
     {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={!!cloud} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} />}
     {page === "race" && phase !== "running" && <RacePage race={raceKey ? raceData : null} offset={raceOffset} decimals={settings.timerDecimals} busy={raceBusy} error={raceError}
@@ -933,7 +1030,7 @@ export function App() {
     {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} />}
     {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
     {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
-    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={() => { setRuns([]); outbox.clearRuns(); void clearCloudRuns(); }} />}
+    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={clearAllRuns} />}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
   </div>;
 }
