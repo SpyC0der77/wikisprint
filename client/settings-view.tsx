@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
+import { ArticleSearch } from "./article-search";
 import { THEMES } from "../shared/themes";
 import { ARTICLE_FONTS, DEFAULTS, SETTING_GROUPS, descOf, UI_FONTS, type SettingDef, type Settings, cleanSettings } from "./settings-data";
 
@@ -101,50 +102,17 @@ function ColorPicker({ settings, onChange }: { settings: Settings; onChange: Pro
   return <div class="color-grid">{COLOR_FIELDS.map(([key, label]) => <label>{label}<input type="color" value={settings.customTheme[key]} onInput={(e) => onChange("customTheme", { ...settings.customTheme, [key]: (e.currentTarget as HTMLInputElement).value })}/></label>)}</div>;
 }
 function ArticleField({ settings, onChange }: { settings: Settings; onChange: Props["onChange"] }) {
-  return <div class="article-setting"><input aria-label="List article" value={settings.list} placeholder="Wikipedia list article" onInput={(e) => onChange("list", (e.currentTarget as HTMLInputElement).value)}/></div>;
+  return <div class="article-setting"><ArticleSearch label="List article" value={settings.list} placeholder="Wikipedia list article" queryPrefix="List of " onInput={(value) => onChange("list", value)} onPick={(title) => onChange("list", title)}/></div>;
 }
-type Suggestion = { title: string; description?: string; thumbnail?: string };
 function BannedField({ settings, onChange }: { settings: Settings; onChange: Props["onChange"] }) {
   const [draft, setDraft] = useState("");
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [active, setActive] = useState(-1);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const query = draft.trim();
-    if (query.length < 2) { setSuggestions([]); return; }
-    let live = true;
-    const timer = window.setTimeout(async () => {
-      try {
-        const data = await fetch(`https://en.wikipedia.org/w/rest.php/v1/search/title?q=${encodeURIComponent(query)}&limit=8`).then((r) => r.json());
-        if (!live) return;
-        setSuggestions((data.pages ?? []).map((page: { title: string; description?: string; thumbnail?: { url?: string } }) => ({
-          title: page.title,
-          description: page.description,
-          thumbnail: page.thumbnail?.url ? (page.thumbnail.url.startsWith("//") ? `https:${page.thumbnail.url}` : page.thumbnail.url) : undefined,
-        })));
-        setActive(-1);
-      } catch { if (live) setSuggestions([]); }
-    }, 120);
-    return () => { live = false; clearTimeout(timer); };
-  }, [draft]);
   const add = (picked?: string) => {
     const title = (picked ?? draft).trim();
     if (title && !settings.banned.includes(title)) onChange("banned", [...settings.banned, title]);
-    setDraft(""); setSuggestions([]); setActive(-1);
+    setDraft("");
   };
-  const showing = open && suggestions.length > 0;
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "ArrowDown" && suggestions.length) { e.preventDefault(); setOpen(true); setActive((i) => (i + 1) % suggestions.length); }
-    else if (e.key === "ArrowUp" && suggestions.length) { e.preventDefault(); setActive((i) => (i <= 0 ? suggestions.length : i) - 1); }
-    else if (e.key === "Escape" && showing) { e.preventDefault(); setOpen(false); }
-    else if (e.key === "Enter") { e.preventDefault(); add(showing && active >= 0 ? suggestions[active].title : undefined); }
-  };
-  return <div><div class="article-setting banned-search">
-    <input aria-label="Ban an article" role="combobox" aria-expanded={showing} aria-controls="banned-suggestions" aria-autocomplete="list" aria-activedescendant={showing && active >= 0 ? `banned-suggestion-${active}` : undefined} value={draft} placeholder="article to ban" onInput={(e) => { setDraft((e.currentTarget as HTMLInputElement).value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKeyDown}/>
+  return <div><div class="article-setting">
+    <ArticleSearch label="Ban an article" value={draft} placeholder="article to ban" onInput={setDraft} onPick={add} onEnter={() => add()}/>
     <button class="settings-action" onClick={() => add()}>ban</button>
-    {showing && <ul class="banned-suggestions" id="banned-suggestions" role="listbox">{suggestions.map((item, i) => <li id={`banned-suggestion-${i}`} role="option" aria-selected={i === active} class={i === active ? "active" : ""} onMouseDown={(e) => { e.preventDefault(); add(item.title); }} onMouseEnter={() => setActive(i)}>
-      <span class="banned-suggestion-text"><span class="banned-suggestion-title">{item.title}</span>{item.description && <span class="banned-suggestion-desc">{item.description}</span>}</span>
-      <span class="banned-suggestion-thumb">{item.thumbnail && <img src={item.thumbnail} alt="" loading="lazy"/>}</span>
-    </li>)}</ul>}
   </div>{settings.banned.length > 0 && <ul class="banned-list">{settings.banned.map((title) => <li><button class="settings-action" aria-label={`Remove ${title}`} onClick={() => onChange("banned", settings.banned.filter((item) => item !== title))}>{title} ×</button></li>)}</ul>}</div>;
 }

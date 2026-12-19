@@ -9,6 +9,7 @@ import { checkRun, createOutbox, currentBudget, identityHeaders, noteBudget } fr
 import { packHistory, readHistory } from "./history";
 import { RaceHud, RacePage, raceStyles } from "./race";
 import { styles } from "./style";
+import { ArticleSearch } from "./article-search";
 import { ARTICLE_FONTS, DEFAULTS, UI_FONTS, cleanSettings, type Settings } from "./settings-data";
 import { SettingsView } from "./settings-view";
 import { cachedArticle, cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
@@ -357,8 +358,6 @@ export function App() {
   const [startedAt, setStartedAt] = useState(0);
   const [steps, setSteps] = useState<Step[]>([]);
   const [result, setResult] = useState<Run | null>(null);
-  const [query, setQuery] = useState("");
-  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [now, setNow] = useState(Date.now());
   const [runTheme, setRunTheme] = useState<string | null>(null);
   const [systemDark, setSystemDark] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -502,16 +501,6 @@ export function App() {
     markHistoryDirty();
   }, [runs]);
   useEffect(() => { if (phase !== "running") return; const timer = window.setInterval(() => setNow(Date.now()), 80); const limit = settings.timeLimit ? window.setTimeout(() => end("time", settings.timeLimit * 1000), settings.timeLimit * 1000) : undefined; return () => { clearInterval(timer); if (limit) clearTimeout(limit); }; }, [phase, settings.timeLimit]);
-  useEffect(() => {
-    const timer = window.setTimeout(async () => {
-      if (query.trim().length < 2) { setSuggestions([]); return; }
-      try {
-        const data = await fetch(`https://en.wikipedia.org/w/rest.php/v1/search/title?q=${encodeURIComponent(query)}&limit=6`).then((r) => r.json());
-        setSuggestions((data.pages ?? []).map((item: { title: string }) => item.title));
-      } catch { setSuggestions([]); }
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [query]);
   useEffect(() => {
     if (!article || !articleHost.current) return;
     articleHost.current.innerHTML = activeRules === "links" ? linkListHtml(article) : article.html;
@@ -1012,8 +1001,8 @@ export function App() {
       {phase === "done" && result && result.outcome === "finished" && <Leaderboard board={boardForRun(result)} heading={result.daily ? "daily leaderboard" : "pair leaderboard"} decimals={settings.timerDecimals} />}
       <section class="pair-picker" aria-label="Choose articles">
         {!zen && <div class="play-mode-bar"><ModeSwitch value={settings.rules} onChange={(rules) => update("rules", rules)} /></div>}
-        <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><input aria-label="Start article" placeholder="start article" value={pair.from} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, from: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.from : ""}</p>{query === pair.from && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, from: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
-        <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><input class="target-input" aria-label="Target article" placeholder="target article" value={pair.to} onInput={(e) => { const value = (e.currentTarget as HTMLInputElement).value; setPair((p) => ({ ...p, to: value })); setQuery(value); }} onKeyDown={(e) => { if (e.key === "Enter") void start(); }} /><p class="byline">{settings.descriptions ? desc.to : ""}</p>{query === pair.to && suggestions.length > 0 && <div class="suggestions">{suggestions.map((title) => <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setPair((p) => ({ ...p, to: title })); setQuery(""); setSuggestions([]); }}>{title}</button>)}</div>}</div></div>
+        <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><ArticleSearch label="Start article" placeholder="start article" value={pair.from} onInput={(value) => setPair((p) => ({ ...p, from: value }))} onPick={(title) => setPair((p) => ({ ...p, from: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.from : ""}</p></div></div>
+        <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><ArticleSearch inputClass="target-input" label="Target article" placeholder="target article" value={pair.to} onInput={(value) => setPair((p) => ({ ...p, to: value }))} onPick={(title) => setPair((p) => ({ ...p, to: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.to : ""}</p></div></div>
         <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>copy link</button><button role="menuitem" disabled={!pair.from || !pair.to || raceBusy} onClick={() => { setPairMenuOpen(false); void newRace(pair.from, pair.to); }}>race a friend</button></div>}</div></div>
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}

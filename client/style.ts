@@ -162,9 +162,6 @@ button.history-row { width: 100%; padding-left: 0; padding-right: 0; border-top:
 .toast-leaving { animation: toast-out .25s ease-in both; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 14px) scale(.95); filter: blur(3px); } }
 @keyframes toast-out { to { opacity: 0; transform: translate(-50%, 10px) scale(.96); filter: blur(2px); } }
-.suggestions { position: absolute; z-index: 12; top: calc(100% + 8px); left: 0; width: min(100%, 520px); max-height: 280px; overflow: auto; background: var(--alt); border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
-.suggestions button { display: block; width: 100%; padding: 8px 10px; border: 0; background: transparent; color: var(--text); text-align: left; }
-.suggestions button:hover { background: color-mix(in srgb, var(--main) 18%, var(--alt)); }
 .run-screen { position: fixed; inset: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); }
 .run-bar { min-height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 22px; padding: calc(5px + var(--top-inset, 0px)) max(22px, env(safe-area-inset-right, 0px)) 5px max(22px, env(safe-area-inset-left, 0px)); background: var(--bg); }
 .run-target { flex: 1; min-width: 0; overflow: hidden; color: var(--sub); text-overflow: ellipsis; white-space: nowrap; }
@@ -268,15 +265,16 @@ html[data-scheme="light"] { color-scheme: light; }
 .settings-action:hover { background:color-mix(in srgb,var(--text) 12%,var(--alt)); }
 .settings-action.destructive { color:var(--error); }
 .data-buttons { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-.banned-search { position:relative; }
-.banned-suggestions { position:absolute; z-index:12; top:calc(100% + 4px); left:0; right:0; max-height:420px; overflow:auto; margin:0; padding:4px 0; list-style:none; border:1px solid color-mix(in srgb,var(--text) 14%,transparent); border-radius:6px; background:var(--alt); box-shadow:0 8px 24px color-mix(in srgb,#000 25%,transparent); }
-.banned-suggestions li { display:flex; align-items:center; gap:12px; min-height:56px; padding:6px 10px; cursor:pointer; }
-.banned-suggestions li.active { background:color-mix(in srgb,var(--main) 18%,var(--alt)); }
-.banned-suggestion-text { display:flex; flex:1; min-width:0; flex-direction:column; gap:2px; }
-.banned-suggestion-title { overflow:hidden; color:var(--text); text-overflow:ellipsis; white-space:nowrap; }
-.banned-suggestion-desc { overflow:hidden; color:var(--sub); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
-.banned-suggestion-thumb { display:flex; flex-shrink:0; width:44px; height:44px; align-items:center; justify-content:center; overflow:hidden; border-radius:4px; background:color-mix(in srgb,var(--text) 8%,transparent); }
-.banned-suggestion-thumb img { width:100%; height:100%; object-fit:cover; }
+.article-search { position:relative; flex:1; min-width:0; }
+.article-search-list { position:absolute; z-index:12; top:calc(100% + 4px); left:0; right:0; max-height:420px; overflow:auto; margin:0; padding:4px 0; list-style:none; border:1px solid color-mix(in srgb,var(--text) 14%,transparent); border-radius:6px; background:var(--alt); box-shadow:0 8px 24px color-mix(in srgb,#000 25%,transparent); font-size:15px; line-height:1.3; }
+.title-wrap .article-search-list { right:auto; width:min(100%,520px); }
+.article-search-list li { display:flex; align-items:center; gap:12px; min-height:56px; padding:6px 10px; cursor:pointer; }
+.article-search-list li.active { background:color-mix(in srgb,var(--main) 18%,var(--alt)); }
+.article-search-text { display:flex; flex:1; min-width:0; flex-direction:column; gap:2px; }
+.article-search-title { overflow:hidden; color:var(--text); text-overflow:ellipsis; white-space:nowrap; }
+.article-search-desc { overflow:hidden; color:var(--sub); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.article-search-thumb { display:flex; flex-shrink:0; width:44px; height:44px; align-items:center; justify-content:center; overflow:hidden; border-radius:4px; background:color-mix(in srgb,var(--text) 8%,transparent); }
+.article-search-thumb img { width:100%; height:100%; object-fit:cover; }
 .banned-list { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 0; padding:0; list-style:none; }
 .settings-empty { color:var(--sub); text-align:center; }
 .settings-page h1,.settings-page h2,.settings-page h3,.content-page h1,.content-page h2,.content-page h3 { color:var(--text); }
