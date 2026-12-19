@@ -33,7 +33,6 @@ export const styles = `@layer base, reset, wikipedia, components;
 }
 * { box-sizing: border-box; }
 html, body, #app, #root { width: 100%; height: auto; min-height: 100%; margin: 0; }
-html, body { overscroll-behavior-y: none; }
 body { min-height: 100vh; min-height: 100svh; background: var(--bg); color: var(--text); line-height: 1.5; -webkit-tap-highlight-color: transparent; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
