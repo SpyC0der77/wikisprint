@@ -33,7 +33,7 @@ export const styles = `@layer base, reset, wikipedia, components;
 }
 * { box-sizing: border-box; }
 html, body, #app, #root { width: 100%; height: auto; min-height: 100%; margin: 0; }
-body { min-height: 100vh; min-height: 100dvh; background: var(--bg); color: var(--text); line-height: 1.5; -webkit-tap-highlight-color: transparent; }
+body { min-height: 100vh; min-height: 100svh; background: var(--bg); color: var(--text); line-height: 1.5; -webkit-tap-highlight-color: transparent; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 /* Layered so Wikipedia's own link colors win inside the article. */
@@ -42,8 +42,8 @@ button { cursor: pointer; }
 }
 ::selection { background: color-mix(in srgb, var(--main) 42%, transparent); color: var(--text); }
 :focus-visible { outline: 2px solid var(--main); outline-offset: 3px; }
-.app-shell { width: min(100% - 48px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px), 1120px); min-height: 100vh; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column; }
-.topbar { min-height: 76px; flex-shrink: 0; position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; padding: calc(15px + var(--top-inset, 0px)) 0 15px; }
+.app-shell { width: min(100% - 48px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px), 1120px); min-height: 100vh; min-height: 100svh; margin: 0 auto; display: flex; flex-direction: column; }
+.topbar { min-height: 76px; flex-shrink: 0; position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; padding: calc(15px + env(safe-area-inset-top, 0px)) 0 15px; }
 .brand { text-decoration: none; display: inline-flex; align-items: center; gap: 10px; padding: 4px 0; color: var(--text); background: transparent; border: 0; font-size: 24px; letter-spacing: -.04em; white-space: nowrap; }
 .logo { width: 40px; height: 24px; }
 .topbar nav { flex: 1; display: flex; align-items: center; gap: 4px; }
@@ -183,7 +183,7 @@ button.history-row { width: 100%; padding-left: 0; padding-right: 0; border-top:
 .article-credit { margin-top: 34px; color: var(--w-sub,var(--sub)); font-size: 13px; }
 .loading-state { padding: 30vh 24px; color: var(--sub); text-align: center; }
 .bare-shell { width: 100%; }
-.zen-area { min-height: 100vh; min-height: 100dvh; width: min(100% - 40px, 720px); margin: 0 auto; align-items: center; justify-content: center; gap: 14px; padding: calc(56px + var(--top-inset, 0px)) 0 56px; }
+.zen-area { min-height: 100vh; min-height: 100svh; width: min(100% - 40px, 720px); margin: 0 auto; align-items: center; justify-content: center; gap: 14px; padding: calc(56px + env(safe-area-inset-top, 0px)) 0 56px; }
 .zen-area .pair-picker { width: 100%; gap: 42px; }
 .zen-area .last-result { width: 100%; margin: 0 0 4px; }
 .zen-area .daily-line { width: 100%; margin: 0 0 18px; }
