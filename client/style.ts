@@ -268,6 +268,15 @@ html[data-scheme="light"] { color-scheme: light; }
 .settings-action:hover { background:color-mix(in srgb,var(--text) 12%,var(--alt)); }
 .settings-action.destructive { color:var(--error); }
 .data-buttons { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.banned-search { position:relative; }
+.banned-suggestions { position:absolute; z-index:12; top:calc(100% + 4px); left:0; right:0; max-height:420px; overflow:auto; margin:0; padding:4px 0; list-style:none; border:1px solid color-mix(in srgb,var(--text) 14%,transparent); border-radius:6px; background:var(--alt); box-shadow:0 8px 24px color-mix(in srgb,#000 25%,transparent); }
+.banned-suggestions li { display:flex; align-items:center; gap:12px; min-height:56px; padding:6px 10px; cursor:pointer; }
+.banned-suggestions li.active { background:color-mix(in srgb,var(--main) 18%,var(--alt)); }
+.banned-suggestion-text { display:flex; flex:1; min-width:0; flex-direction:column; gap:2px; }
+.banned-suggestion-title { overflow:hidden; color:var(--text); text-overflow:ellipsis; white-space:nowrap; }
+.banned-suggestion-desc { overflow:hidden; color:var(--sub); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.banned-suggestion-thumb { display:flex; flex-shrink:0; width:44px; height:44px; align-items:center; justify-content:center; overflow:hidden; border-radius:4px; background:color-mix(in srgb,var(--text) 8%,transparent); }
+.banned-suggestion-thumb img { width:100%; height:100%; object-fit:cover; }
 .banned-list { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 0; padding:0; list-style:none; }
 .settings-empty { color:var(--sub); text-align:center; }
 .settings-page h1,.settings-page h2,.settings-page h3,.content-page h1,.content-page h2,.content-page h3 { color:var(--text); }
