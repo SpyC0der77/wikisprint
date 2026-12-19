@@ -37,7 +37,7 @@ export const DEFAULTS: Settings = {
   prefetchLinks: 8, prefetchVisible: true, prefetchHover: true,
   hudPosition: "top", timer: true, timerDecimals: 1, clickCount: true, target: true,
   targetHint: true, trail: false, contents: true, highlightTarget: false,
-  articleColors: "theme", articleFont: "wikipedia", articleSize: 16, articleLine: 1.625, articleWidth: 912, articleStyleVersion: 4,
+  articleColors: "page", articleFont: "wikipedia", articleSize: 16, articleLine: 1.625, articleWidth: 912, articleStyleVersion: 4,
   underline: "hover", images: "show", infobox: true, navboxes: true, references: false,
   theme: "lamplight", customTheme: { ...THEMES.lamplight }, pageAppearance: "dark", lightTheme: "newsprint", darkTheme: "lamplight",
   randomTheme: "off", font: "roboto mono", fontSize: 16, motion: true, keyHints: true, descriptions: true,
@@ -147,7 +147,7 @@ export function cleanSettings(value: unknown): Settings {
   // "find in page: blocked" became the no-find mode.
   const rules: Settings["rules"] = source.rules === "classic" || source.rules === "nofind" || source.rules === "links" ? source.rules : "nofind";
   const candidateTheme = source.customTheme && typeof source.customTheme === "object" ? source.customTheme as Settings["customTheme"] : DEFAULTS.customTheme;
-  const customTheme = Object.fromEntries(Object.keys(DEFAULTS.customTheme).map((key) => [key, /^#[\da-f]{6}$/i.test(candidateTheme[key as keyof typeof candidateTheme]) ? candidateTheme[key as keyof typeof candidateTheme] : DEFAULTS.customTheme[key as keyof typeof DEFAULTS.customTheme]])) as Settings["customTheme"];
+  const customTheme = Object.fromEntries(Object.keys(DEFAULTS.customTheme).map((key) => [key, /^#[\da-f]{6}$/i.test(candidateTheme[key as keyof typeof candidateTheme]) ? candidateTheme[key as keyof typeof candidateTheme] : DEFAULTS.customTheme[key as keyof typeof DEFAULTS.customTheme]])) as unknown as Settings["customTheme"];
   const legacyTheme = source.theme === "custom" ? customTheme : source.theme && source.theme in THEMES ? THEMES[source.theme as keyof typeof THEMES] : THEMES[DEFAULTS.theme as keyof typeof THEMES];
   const rawPageAppearance = source.pageAppearance ?? (source.followSystem ? "system" : isDark(legacyTheme) ? "dark" : "light");
   const pageAppearance = rawPageAppearance === "light" || rawPageAppearance === "dark" || rawPageAppearance === "system" ? rawPageAppearance : DEFAULTS.pageAppearance;

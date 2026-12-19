@@ -1,5 +1,5 @@
 import { SignInWithGoogle, createClient, signOut, useAuth } from "lakebed/client";
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, HTMLAttributes } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type app from "../server/index";
 import popular from "../lib/popular.json";
@@ -48,7 +48,7 @@ function pathFor(route: Route) {
 }
 const pairUrl = (from: string, to: string) => new URL(pathFor({ page: "pair", from, to }), location.origin).href;
 let navigate: (route: Route) => void = () => {};
-function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildren; class?: string; role?: string; title?: string; "aria-label"?: string; "aria-current"?: "page" }) {
+function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildren; class?: string; role?: HTMLAttributes<HTMLAnchorElement>["role"]; title?: string; "aria-label"?: string; "aria-current"?: "page" }) {
   return <a {...rest} href={pathFor(to)} onClick={(event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -1375,6 +1375,7 @@ function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run; legac
   const optClicks = optimal ? optimal.length - 1 : 0;
   const diff = yourClicks - optClicks;
   const shared = new Set(yourTitles.filter((title) => optimal?.includes(title)));
+  const optimalTitles = optimal ?? [];
   const renderEdge = (edge: RouteEdge, path: string, key: string) => {
     const isSelected = selected?.from === edge.from && selected?.to === edge.to && selected?.kind === edge.kind;
     return <g key={key} class="route-edge" onClick={() => setSelected(edge)}>
@@ -1389,7 +1390,7 @@ function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run; legac
       <div class="route-canvas" style={{ width: `${Math.max(100, cols * 15)}%` }}>
         <svg viewBox="0 0 1000 220" preserveAspectRatio="none" aria-hidden="true">
           {yourTitles.slice(0, -1).map((from, i) => renderEdge({ from, to: yourTitles[i + 1], kind: "yours" }, `M ${xFor(i)} ${yYour} L ${xFor(i + 1)} ${yYour}`, `yours-${i}`))}
-          {(optimal ?? []).slice(0, -1).map((from, i) => renderEdge({ from, to: optimal[i + 1], kind: "optimal" }, `M ${xFor(i)} ${yOpt} L ${xFor(i + 1)} ${yOpt}`, `optimal-${i}`))}
+          {optimalTitles.slice(0, -1).map((from, i) => renderEdge({ from, to: optimalTitles[i + 1], kind: "optimal" }, `M ${xFor(i)} ${yOpt} L ${xFor(i + 1)} ${yOpt}`, `optimal-${i}`))}
           {shortcuts.map((edge) => renderEdge(edge, `M ${xFor(edge.fromIndex ?? 0)} ${yYour} Q ${(xFor(edge.fromIndex ?? 0) + xFor(edge.toIndex ?? 0)) / 2} ${yYour - 56} ${xFor(edge.toIndex ?? 0)} ${yYour}`, `shortcut-${edge.fromIndex}-${edge.toIndex}`))}
         </svg>
         <span class="route-lane-label" style={{ top: "8px" }}>your route</span>
