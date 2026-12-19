@@ -85,6 +85,25 @@ async function description(title: string) {
   }
   return pending;
 }
+type PairCheckPage = { title: string; missing?: boolean; invalid?: boolean; description?: string; links?: { title: string }[] };
+/** One small API call in place of downloading both articles: resolves redirects, finds missing pages and checks for a direct link. */
+async function checkPair(from: string, to: string) {
+  const data = await wikiQuery<{ query?: { normalized?: { from: string; to: string }[]; redirects?: { from: string; to: string }[]; pages?: PairCheckPage[] } }>({
+    action: "query", titles: `${cleanTitle(from)}|${cleanTitle(to)}`, redirects: "1", prop: "links|description", pltitles: cleanTitle(to), plnamespace: "0", pllimit: "max",
+  });
+  const query = data.query ?? {};
+  const resolve = (title: string) => {
+    let name = cleanTitle(title);
+    name = query.normalized?.find((entry) => entry.from === name)?.to ?? name;
+    return query.redirects?.find((entry) => entry.from === name)?.to ?? name;
+  };
+  const page = (title: string) => query.pages?.find((entry) => entry.title === resolve(title));
+  const first = page(from), last = page(to);
+  if (!first || !last || first.missing || first.invalid || last.missing || last.invalid) return null;
+  for (const entry of [first, last]) if (!descriptions.has(entry.title)) descriptions.set(entry.title, Promise.resolve(entry.description ?? ""));
+  const direct = !!first.links?.some((link) => link.title === last.title || link.title === cleanTitle(to));
+  return { from: first.title, to: last.title, direct };
+}
 const choose = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
 const pairSettingsKey = (settings: Settings) => JSON.stringify([settings.pool, settings.list, settings.listFor, settings.avoidDirect, settings.banned, settings.descriptions]);
 const readLocal = (): { runs: Run[]; settings: Settings } => {
@@ -684,10 +703,11 @@ export function App() {
         from = choose(firstPool); to = choose(secondPool.filter((title) => title !== from));
       }
       if (forSettings.banned.some((name) => cleanTitle(name) === cleanTitle(from) || cleanTitle(name) === cleanTitle(to))) continue;
-      const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
-      if (forSettings.avoidDirect && first.links.includes(last.title)) continue;
-      if (forSettings.descriptions) void Promise.all([description(first.title), description(last.title)]).catch(() => {});
-      return { from: first.title, to: last.title };
+      const checked = await checkPair(from, to);
+      if (!checked || (forSettings.avoidDirect && checked.direct)) continue;
+      // Warm the start article so pressing start opens it straight away.
+      prefetchArticle(checked.from);
+      return { from: checked.from, to: checked.to };
     }
     throw new Error("Couldn't find a pair under these settings. Try another article pool or turn off one-click filtering.");
   }
