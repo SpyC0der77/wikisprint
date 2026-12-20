@@ -18,7 +18,7 @@ export function identityHeaders(): Record<string, string> {
 }
 
 export type Place = { board: string; rank: number | null; total: number; improves: boolean };
-export type Check = { ranked: boolean; reason?: string; daily?: boolean; boards?: string[]; finish?: string; places?: Place[]; urgent?: boolean };
+export type Check = { ranked: boolean; reason?: string; provisional?: boolean; daily?: boolean; boards?: string[]; finish?: string; places?: Place[]; urgent?: boolean };
 
 /** Asks the server to judge a finished run, which costs no write. Null if the server couldn't be reached. */
 export async function checkRun(runId: string, payload: string): Promise<Check | null> {
@@ -31,7 +31,7 @@ export async function checkRun(runId: string, payload: string): Promise<Check | 
   } catch { return null; }
 }
 
-type OutRun = { runId: string; startedAt: number; payload: string; finish?: string; boards?: string[] };
+type OutRun = { runId: string; startedAt: number; payload: string; finish?: string; boards?: string[]; provisional?: boolean };
 type Verdict = { runId: string; broken: boolean; at: number };
 type Box = { runs: OutRun[]; verdicts: Verdict[]; settings?: string; since: number | null };
 
@@ -110,7 +110,11 @@ export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: O
     try {
       const result = await send(JSON.stringify({ runs, verdicts, ...(settings !== undefined ? { settings } : {}), ...(extra ?? {}) }));
       hooks.sent?.(result, extra);
-      const sentRuns = new Set(runs.map((run) => run.runId));
+      // Provisional runs the server couldn't check against Wikipedia yet stay queued for another try.
+      const deferred = new Set(Array.isArray((result as { deferred?: unknown } | null)?.deferred)
+        ? ((result as { deferred: unknown[] }).deferred.filter((id): id is string => typeof id === "string"))
+        : []);
+      const sentRuns = new Set(runs.filter((run) => !deferred.has(run.runId)).map((run) => run.runId));
       box = {
         runs: box.runs.filter((run) => !sentRuns.has(run.runId)),
         verdicts: box.verdicts.filter((verdict) => !verdicts.includes(verdict)),
@@ -121,7 +125,12 @@ export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: O
       if (!empty()) box.since = Date.now();
       persist();
       sending = false;
-      if (!idle()) within(runs.length >= MAX_RUNS_PER_SYNC ? 1_000 : budget.flushMs);
+      if (!idle()) {
+        const otherToSend = box.runs.some((run) => !deferred.has(run.runId)) || box.verdicts.length > 0 || box.settings !== undefined || !!hooks.pending?.();
+        // Deferred runs are checked a few per sync, so retry them later instead of spinning while writes last.
+        if (otherToSend) within(runs.length >= MAX_RUNS_PER_SYNC ? 1_000 : budget.flushMs);
+        else if (deferred.size > 0) within(Math.max(budget.flushMs, 5 * 60_000));
+      }
     } catch {
       // Offline, or the deploy is out of writes for today: keep everything and try again later.
       hooks.failed?.(extra);

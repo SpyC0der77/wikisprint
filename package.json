@@ -1,0 +1,10 @@
+{
+  "name": "wikisprint",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "npx lakebed check",
+    "test": "node --test test/judge.test.ts test/budget.test.ts",
+    "check": "npm run typecheck && npm test"
+  }
+}

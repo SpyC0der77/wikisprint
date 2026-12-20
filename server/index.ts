@@ -1,19 +1,16 @@
 import { capsule, endpoint, json, mutation, number, query, string, table, userId, type QueryServerContext, type ServerContext } from "lakebed/server";
 import popular from "../lib/popular.json";
-import { BUDGETS, DAILY_WRITES, type Budget } from "../shared/budget";
+import { pickBudget, type Budget } from "../shared/budget";
 import { RACE_CODE_RE, RACE_COUNTDOWN_MS, RACE_MAX_PLAYERS, dailyCandidates, dayKey } from "../shared/daily";
+import {
+  SLACK_MS, computeDaily as computeDailyWith, finishMessage, judgeRun as judgeRunWith, parseRun, sha256, sign, startToken, toBase64Url,
+  verifyRoute as verifyRouteWith, type Judgement, type ParsedRun, type Step,
+} from "./judge";
 
-/** How far a claimed time may undercut the server's own clock (network latency both ways, plus margin). */
-const SLACK_MS = 2500;
-/** Verified runs longer than this are saved but not ranked: checking them would take too many Wikipedia calls. */
-const MAX_VERIFIED_CLICKS = 120;
 const WIKI_API = "https://en.wikipedia.org/w/api.php";
 // Wikimedia asks automated clients to name a contact. Set WIKISPRINT_CONTACT (a URL or address) in .env.lakebed.server.
 let userAgent = "wikisprint/1.0 (leaderboard verification)";
 
-// via: the link text clicked, when it redirected to a different title. back: a browser-back step, not a link click.
-type Step = { title: string; via?: string; back?: boolean };
-type ParsedRun = { outcome: string; timeMs: number; steps: Step[]; daily?: string; rules: string; start?: { at: number; token: string } };
 // Helpers take the database loosely typed: Lakebed's per-schema types don't survive being passed through a plain
 // function signature. Handlers below annotate what they return so the client still gets exact types.
 type Ctx = Pick<ServerContext, "env" | "auth"> & { db: any };
@@ -22,42 +19,14 @@ type ReadCtx = Pick<QueryServerContext, "env"> & { db: any };
 
 // ---------- small helpers ----------
 
-function parseRun(payload: string): ParsedRun | null {
-  let data: Record<string, unknown>;
-  try { data = JSON.parse(payload); } catch { return null; }
-  if (!data || typeof data !== "object") return null;
-  const timeMs = data.timeMs;
-  if (typeof timeMs !== "number" || !Number.isFinite(timeMs) || timeMs <= 0 || timeMs > 86_400_000) return null;
-  if (!Array.isArray(data.steps) || data.steps.length < 1 || data.steps.length > 1000) return null;
-  const steps: Step[] = [];
-  for (const raw of data.steps) {
-    if (!raw || typeof raw !== "object") return null;
-    const { title, via, back } = raw as { title?: unknown; via?: unknown; back?: unknown };
-    if (typeof title !== "string" || title.length === 0 || title.length > 300) return null;
-    const step: Step = { title };
-    if (typeof via === "string" && via.length > 0 && via.length <= 300 && via !== title) step.via = via;
-    if (back === true) step.back = true;
-    steps.push(step);
-  }
-  const start = data.start as { at?: unknown; token?: unknown } | undefined;
-  return {
-    outcome: String(data.outcome ?? ""),
-    timeMs: Math.round(timeMs),
-    steps,
-    daily: typeof data.daily === "string" && /^\d{4}-\d{2}-\d{2}$/.test(data.daily) ? data.daily : undefined,
-    rules: data.rules === "nofind" || data.rules === "links" ? data.rules : "classic",
-    start: start && typeof start.at === "number" && typeof start.token === "string" ? { at: start.at, token: start.token } : undefined,
-  };
-}
-
 /** Most runs one sync call takes; the client splits bigger uploads. */
 const SYNC_RUNS = 100;
 /** Runs kept in the database for a guest. Guests can't upload files, so their full history lives on their device. */
 const GUEST_RUNS = 50;
+/** Provisional runs (route not yet checked) one sync call checks against Wikipedia; the rest wait for a later sync. */
+const PROVISIONAL_CHECKS_PER_SYNC = 3;
 const HISTORY_KEY_RE = /^private\/[A-Za-z0-9_-]{8,200}$/;
 const DAY_MS = 86_400_000;
-
-const rulesPrefix = (rules: string) => (rules === "classic" ? "" : `${rules}/`);
 
 const guestName = (userId: string) => `guest-${userId.slice(-4)}`;
 
@@ -69,12 +38,6 @@ function playerName(identity: { userId: string; displayName?: string | null; isG
 
 /** Board and race rows saved before guests got distinct names still read "Guest". */
 const shownName = (name: string, ownerId: string) => (name === "Guest" ? guestName(ownerId) : name);
-
-function toBase64Url(bytes: ArrayBuffer) {
-  let text = "";
-  for (const byte of new Uint8Array(bytes)) text += String.fromCharCode(byte);
-  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 async function readSecret(ctx: ReadCtx): Promise<string | null> {
   const fromEnv = ctx.env.WIKISPRINT_SECRET;
@@ -90,16 +53,6 @@ async function ensureSecret(ctx: Ctx) {
   await ctx.db.secrets.insert({ name: "start-token", value: toBase64Url(bytes.buffer) });
 }
 
-async function sign(secret: string, message: string) {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return toBase64Url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
-}
-
-/** A start token signs the server time a run began, for one player. A run can never claim to be faster than that clock. */
-async function startToken(secret: string, userId: string, at: number) {
-  return sign(secret, `start|${userId}|${at}`);
-}
-
 // Capsule server code has no timers, so there is no per-request timeout here; the handler's own time budget bounds it.
 async function wiki(params: Record<string, string>): Promise<any | null> {
   try {
@@ -112,76 +65,10 @@ async function wiki(params: Record<string, string>): Promise<any | null> {
   }
 }
 
-/** Maps every title Wikipedia normalized or followed a redirect for to the title it landed on. */
-function resolver(data: any) {
-  const map = new Map<string, string>();
-  for (const entry of data?.query?.normalized ?? []) map.set(entry.from, entry.to);
-  for (const entry of data?.query?.redirects ?? []) map.set(entry.from, entry.to);
-  return (title: string) => { let current = title; for (let i = 0; i < 4 && map.has(current); i++) current = map.get(current)!; return current; };
-}
-
-type Verdict = "ok" | "bad" | "unknown";
-
-/**
- * Checks that each step of a route is a real link on the page before it, using Wikipedia's link table.
- * "unknown" means Wikipedia could not be asked (timeout, outage). That is the server's problem, never the
- * player's, so callers rank such runs rather than punish them.
- */
-async function verifyRoute(steps: Step[]): Promise<Verdict> {
-  if (steps.length < 2) return "bad";
-  if (steps.length - 1 > MAX_VERIFIED_CLICKS) return "bad";
-  // 1. A step reached through a redirect stores the link it clicked (via) and the article it landed on (title).
-  const vias = [...new Set(steps.slice(1).filter((step) => step.via && !step.back).map((step) => step.via!))];
-  for (let i = 0; i < vias.length; i += 50) {
-    const data = await wiki({ action: "query", titles: vias.slice(i, i + 50).join("|"), redirects: "1" });
-    if (!data) return "unknown";
-    const resolve = resolver(data);
-    for (const step of steps.slice(1)) if (step.via && vias.slice(i, i + 50).includes(step.via) && resolve(step.via) !== step.title) return "bad";
-  }
-  // A back step returns to a page already visited, so it needs no link.
-  const seen = new Set<string>([steps[0].title]);
-  for (const step of steps.slice(1)) {
-    if (step.back && !seen.has(step.title)) return "bad";
-    seen.add(step.title);
-  }
-  // 2. Each page must link to the next step's link text, in chunks of at most 50 titles per side.
-  const pairs = steps.slice(0, -1).flatMap((step, i) => (steps[i + 1].back ? [] : [{ source: step.title, link: steps[i + 1].via ?? steps[i + 1].title }]));
-  for (let i = 0; i < pairs.length; i += 40) {
-    const chunk = pairs.slice(i, i + 40);
-    const sources = [...new Set(chunk.map((pair) => pair.source))];
-    const links = [...new Set(chunk.map((pair) => pair.link))];
-    const data = await wiki({ action: "query", prop: "links", titles: sources.join("|"), pltitles: links.join("|"), pllimit: "max", redirects: "1" });
-    if (!data) return "unknown";
-    if (data.continue) return "unknown";
-    const resolve = resolver(data);
-    const linked = new Map<string, Set<string>>();
-    for (const page of data.query?.pages ?? []) linked.set(page.title, new Set((page.links ?? []).map((link: { title: string }) => link.title)));
-    const linkResolve = new Map<string, string>(); // pltitles are normalized too ("foo" -> "Foo")
-    for (const entry of data.query?.normalized ?? []) linkResolve.set(entry.from, entry.to);
-    for (const pair of chunk) {
-      const found = linked.get(resolve(pair.source));
-      if (!found || !found.has(linkResolve.get(pair.link) ?? pair.link)) return "bad";
-    }
-  }
-  return "ok";
-}
+const verifyRoute = (steps: Step[]) => verifyRouteWith(steps, wiki);
 
 /** The daily pair for a date, using the same seed and one-click filter as the client always has. */
-async function computeDaily(date: string): Promise<{ from: string; to: string } | null> {
-  for (const [from, to] of dailyCandidates(date, popular as string[])) {
-    const names = await wiki({ action: "query", titles: `${from}|${to}`, redirects: "1" });
-    if (!names) return null;
-    const resolve = resolver(names);
-    const F = resolve(from), T = resolve(to);
-    const missing = (names.query?.pages ?? []).some((page: { missing?: boolean }) => page.missing);
-    if (missing || F === T) continue;
-    const links = await wiki({ action: "query", prop: "links", titles: F, pltitles: T, pllimit: "max" });
-    if (!links) return null;
-    if ((links.query?.pages?.[0]?.links ?? []).length > 0) continue;
-    return { from: F, to: T };
-  }
-  return null;
-}
+const computeDaily = (date: string) => computeDailyWith(dailyCandidates(date, popular as string[]), wiki);
 
 async function storedDaily(ctx: ReadCtx, date: string) {
   return ctx.db.dailies.withIndex("by_date", (q: any) => q.eq("date", date)).first();
@@ -208,46 +95,18 @@ function useContact(ctx: ReadCtx) {
   userAgent = contact ? `wikisprint/1.0 (${contact}; leaderboard verification)` : "wikisprint/1.0 (leaderboard verification)";
 }
 
-type Judgement = { ranked: boolean; reason?: string; daily: boolean; boards: string[] };
-
-/**
- * Decides whether a finished run goes on the boards, and which ones. It only reads, so it runs in a read-only
- * endpoint at the moment a run finishes (when its time can still be checked against the server clock) and costs
- * no write. Never throws.
- */
+/** Judges a finished run against the server clock, Wikipedia's links, and the stored daily pair. See judge.ts. */
 async function judgeRun(ctx: ReadCtx, ownerId: string, run: ParsedRun): Promise<Judgement> {
   useContact(ctx);
-  const no = (reason: string): Judgement => ({ ranked: false, reason, daily: false, boards: [] });
-  if (run.outcome !== "finished" || run.steps.length < 2) return no("Only finished runs are ranked.");
-  const from = run.steps[0].title, to = run.steps[run.steps.length - 1].title;
-  if (from === to) return no("Start and target are the same.");
-  const now = Date.now();
-
-  // Timing: the run started no earlier than the signed server time, so it cannot have taken less than this.
-  const secret = await readSecret(ctx);
-  if (!secret || !run.start) return no("This run has no server start time, so it isn't ranked.");
-  if ((await startToken(secret, ownerId, run.start.at)) !== run.start.token) return no("This run's start time didn't check out.");
-  if (run.start.at > now) return no("This run's start time is in the future.");
-  if (run.timeMs < now - run.start.at - SLACK_MS) return no("This run reached the server too late to be ranked.");
-
-  // Route: every click must be a real link.
-  if ((await verifyRoute(run.steps)) === "bad") return no("Part of this route isn't a link on Wikipedia, so it isn't ranked.");
-
-  const boards = [`${rulesPrefix(run.rules)}pair:${from}|${to}`];
-  let daily = false;
-  if (run.daily && (run.daily === dayKey(run.start.at) || run.daily === dayKey(now))) {
-    const pair = (await storedDaily(ctx, run.daily)) ?? (await computeDaily(run.daily));
-    if (pair && pair.from === from && pair.to === to) { boards.push(`${rulesPrefix(run.rules)}daily:${run.daily}`); daily = true; }
-  }
-  return { ranked: true, daily, boards };
+  return judgeRunWith(run, {
+    ownerId,
+    now: Date.now(),
+    secret: await readSecret(ctx),
+    verify: verifyRoute,
+    dailyPair: async (date) => (await storedDaily(ctx, date)) ?? (await computeDaily(date)),
+    dayKey,
+  });
 }
-
-async function sha256(text: string) {
-  return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-}
-
-/** What a finish token signs: this player's exact run, and the boards it earned. sync records only what it names. */
-const finishMessage = (ownerId: string, runId: string, payloadHash: string, boards: string[]) => `finish|${ownerId}|${runId}|${payloadHash}|${boards.join("\n")}`;
 
 // ---------- write budget ----------
 
@@ -269,10 +128,7 @@ async function countWrite(ctx: Ctx, ownerId: string) {
   for (const old of await ctx.db.usage.withIndex("by_date_shard", (q: any) => q.lt("date", cutoff)).take(20)) await ctx.db.usage.delete(old.id);
 }
 
-/**
- * Picks a budget level by projecting today's writes from today's pace and players so far, and from the two days
- * before. Close to the daily cap, clients save less often and races stop sending progress.
- */
+/** Reads today's and the two days before's usage and picks a budget level from them (see shared/budget.ts). */
 async function readBudget(ctx: ReadCtx): Promise<Budget> {
   const now = Date.now();
   const days = await Promise.all([0, 1, 2].map(async (back) => {
@@ -281,19 +137,7 @@ async function readBudget(ctx: ReadCtx): Promise<Budget> {
     const players: number = await ctx.db.seen.withIndex("by_date_owner", (q: any) => q.eq("date", date)).count();
     return { writes: shards.reduce((sum: number, row: { writes: number }) => sum + row.writes, 0) as number, players };
   }));
-  const [today, ...before] = days;
-  const past = before.filter((day) => day.writes > 0);
-  const pastWrites = past.reduce((sum, day) => sum + day.writes, 0);
-  const pastPlayers = past.reduce((sum, day) => sum + day.players, 0);
-  // Pace from the first hours of a UTC day is noisy, so treat the day as at least a quarter gone.
-  const gone = Math.max((now % DAY_MS) / DAY_MS, 0.25);
-  const perPlayer = today.players > 0 ? today.writes / today.players : pastPlayers > 0 ? pastWrites / pastPlayers : 3;
-  const players = Math.max(today.players / gone, past.length ? pastPlayers / past.length : 0);
-  const projected = Math.max(today.writes / gone, past.length ? pastWrites / past.length : 0, players * perPlayer);
-  const left = DAILY_WRITES - today.writes;
-  if (projected < DAILY_WRITES * 0.5 && left > DAILY_WRITES * 0.5) return BUDGETS.easy;
-  if (projected < DAILY_WRITES * 0.85 && left > DAILY_WRITES * 0.15) return BUDGETS.busy;
-  return BUDGETS.tight;
+  return pickBudget(days, now);
 }
 
 function newRaceCode() {
@@ -452,7 +296,7 @@ export default capsule({
       const judged = await judgeRun(ctx, userId, run);
       const secret = await readSecret(ctx);
       if (!judged.ranked || !secret) return json({ ranked: false, reason: judged.reason, budget });
-      const finish = await sign(secret, finishMessage(userId, runId, await sha256(payload), judged.boards));
+      const finish = await sign(secret, finishMessage(userId, runId, await sha256(payload), judged.boards, judged.provisional));
       const places = [];
       let urgent = false;
       for (const board of judged.boards) {
@@ -465,7 +309,7 @@ export default capsule({
         if (improves && (rank <= 10 || board.includes("daily:"))) urgent = true;
         places.push({ board, rank: improves ? rank : null, total, improves });
       }
-      return json({ ranked: true, daily: judged.daily, boards: judged.boards, finish, places, urgent, budget });
+      return json({ ranked: true, provisional: judged.provisional, daily: judged.daily, boards: judged.boards, finish, places, urgent, budget });
     }),
   },
   queries: {
@@ -526,7 +370,7 @@ export default capsule({
      * Everything a player's device saves, sent together to spare the deploy's daily writes: runs the server lacks
      * (each with a finish token if it was ranked at its finish), checked-route verdicts, and settings.
      */
-    sync: mutation(async (ctx, batch: string): Promise<{ saved: number; history: "ok" | "conflict" | null }> => {
+    sync: mutation(async (ctx, batch: string): Promise<{ saved: number; history: "ok" | "conflict" | null; deferred: string[] }> => {
       const identity = ctx.auth.requireIdentity();
       const { userId } = identity;
       if (batch.length > 600_000) throw new Error("Too much to save at once.");
@@ -564,8 +408,11 @@ export default capsule({
       const byRunId = new Map(hasFile && historyResult === "ok" ? [] : rows.map((row) => [row.runId, row]));
       const kept = hasFile ? [] : rows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
       let saved = 0;
+      // Provisional runs whose route still couldn't be checked; the device keeps them and sends them again later.
+      const deferred: string[] = [];
+      let provisionalChecks = 0;
       for (const item of items) {
-        const { runId, startedAt, payload, finish, boards } = item ?? {};
+        const { runId, startedAt, payload, finish, boards, provisional } = item ?? {};
         if (typeof runId !== "string" || runId.length > 80) continue;
         if (typeof startedAt !== "number" || !Number.isFinite(startedAt) || typeof payload !== "string" || payload.length > 64_000) continue;
         if (!hasFile && !byRunId.has(runId)) {
@@ -577,9 +424,20 @@ export default capsule({
         // Only a run judged at its finish goes on boards, and only the boards its token names.
         if (!secret || typeof finish !== "string" || !Array.isArray(boards) || boards.length > 4) continue;
         if (!boards.every((board): board is string => typeof board === "string" && board.length <= 700)) continue;
-        if ((await sign(secret, finishMessage(userId, runId, await sha256(payload), boards))) !== finish) continue;
+        const isProvisional = provisional === true;
+        if ((await sign(secret, finishMessage(userId, runId, await sha256(payload), boards, isProvisional))) !== finish) continue;
         const run = parseRun(payload);
         if (!run) continue;
+        // Wikipedia couldn't check this route when the run finished. Check it now; it goes on the boards only if it
+        // passes. Each check takes Wikipedia calls from this handler's time budget, so a few per sync at most.
+        if (isProvisional) {
+          if (provisionalChecks >= PROVISIONAL_CHECKS_PER_SYNC) { deferred.push(runId); continue; }
+          provisionalChecks++;
+          useContact(ctx);
+          const verdict = await verifyRoute(run.steps);
+          if (verdict === "unknown") { deferred.push(runId); continue; }
+          if (verdict === "bad") continue;
+        }
         for (const board of boards) {
           try { await recordScore(ctx, userId, name, board, runId, run.timeMs, run.steps.length - 1); } catch { /* the run itself is saved */ }
           // The first ranked daily run of a day fixes that day's pair, so it can't shift if Wikipedia changes later.
@@ -620,7 +478,7 @@ export default capsule({
           await ctx.db.settings.insert({ ownerId: userId, payload: data.settings });
         }
       }
-      return { saved, history: historyResult };
+      return { saved, history: historyResult, deferred };
     }),
     /** Deletes the player's runs and scores. Returns the history file's key so the browser can delete the file. */
     clearRuns: mutation(async (ctx): Promise<string | null> => {
@@ -719,7 +577,7 @@ export default capsule({
       let status = "finished";
       if (from !== race.from || to !== race.to) status = "unverified";
       else if (run.timeMs < now - race.startsAt - SLACK_MS) status = "unverified";
-      else if ((await verifyRoute(run.steps)) === "bad") status = "unverified";
+      else if ((await verifyRoute(run.steps)) !== "ok") status = "unverified";
       const finishMs = status === "finished" ? run.timeMs : undefined;
       await ctx.db.racers.update(racer.id, { status, clicks, current: to, ...(finishMs !== undefined ? { finishMs } : {}) });
       return { status };

@@ -1,10 +1,9 @@
 import { useMemo, useRef, useState } from "preact/hooks";
 import { ArticleSearch } from "./article-search";
-import { THEMES } from "../shared/themes";
+import { isDark, THEMES } from "../shared/themes";
 import { ARTICLE_FONTS, DEFAULTS, SETTING_GROUPS, descOf, UI_FONTS, type SettingDef, type Settings, cleanSettings } from "./settings-data";
 
 type Props = { settings: Settings; onChange: (key: keyof Settings, value: unknown) => void; onReplaceSettings: (settings: Settings) => void; onClearRuns: () => void };
-const DARK_THEMES = new Set(["lamplight", "visited link", "serika dark", "nord", "dracula", "gruvbox dark", "catppuccin mocha", "rose pine", "tokyo night", "one dark", "everforest", "solarized dark", "kanagawa", "terminal", "blackout", "botanical", "ultraviolet", "lagoon", "ember", "blueprint"]);
 const COLOR_FIELDS: [keyof typeof THEMES.lamplight, string][] = [["bg", "background"], ["alt", "panels"], ["sub", "quiet text"], ["text", "text"], ["main", "accent"], ["error", "errors"]];
 
 export function SettingsView({ settings, onChange, onReplaceSettings, onClearRuns }: Props) {
@@ -84,7 +83,7 @@ function ThemePicker({ settings, onChange }: { settings: Settings; onChange: Pro
   const names = Object.keys(THEMES) as (keyof typeof THEMES)[];
   const darkOnly = settings.pageAppearance === "dark";
   const list: (keyof typeof THEMES | "custom")[] = [
-    ...names.filter((name) => darkOnly ? DARK_THEMES.has(name) : !DARK_THEMES.has(name)),
+    ...names.filter((name) => darkOnly ? isDark(THEMES[name]) : !isDark(THEMES[name])),
     "custom",
   ];
   return <div class="theme-groups"><div class="theme-grid" role="group" aria-label={darkOnly ? "dark themes and custom" : "light themes and custom"}>
