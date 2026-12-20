@@ -1,9 +1,8 @@
 import type { ComponentChildren, HTMLAttributes } from "preact";
-import { RACE_CODE_RE } from "../shared/daily";
+import { RACE_CODE_RE, isDateKey } from "../shared/daily";
 
 export type Page = "play" | "settings" | "about" | "profile" | "pair" | "run" | "leaderboards" | "race" | "missing";
 export type Route = { page: Page; from?: string; to?: string; id?: string; date?: string; code?: string };
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const encodeTitle = (title: string) => encodeURIComponent(title.replace(/ /g, "_"));
 const decodePart = (part: string) => { try { return decodeURIComponent(part); } catch { return ""; } };
 export function routeFromPath(pathname: string): Route {
@@ -11,7 +10,7 @@ export function routeFromPath(pathname: string): Route {
   if (!head || head === "index.html" || head === "auth") return { page: "play" };
   if (rest.length === 0 && (head === "settings" || head === "about")) return { page: head };
   if (rest.length === 0 && (head === "account" || head === "profile")) return { page: "profile" };
-  if ((head === "leaderboards" || head === "leaderboard") && (rest.length === 0 || (rest.length === 1 && DATE_RE.test(rest[0])))) return { page: "leaderboards", date: rest[0] };
+  if ((head === "leaderboards" || head === "leaderboard") && (rest.length === 0 || (rest.length === 1 && isDateKey(rest[0])))) return { page: "leaderboards", date: rest[0] };
   if (head === "pair" && rest.length === 2) {
     const [from, to] = rest.map((part) => decodePart(part).replace(/_/g, " ").trim());
     if (from && to) return { page: "pair", from, to };
@@ -35,7 +34,7 @@ export function pathFor(route: Route) {
 export const pairUrl = (from: string, to: string) => new URL(pathFor({ page: "pair", from, to }), location.origin).href;
 export let navigate: (route: Route) => void = () => {};
 export function setNavigate(fn: (route: Route) => void) { navigate = fn; }
-export function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildren; class?: string; role?: HTMLAttributes<HTMLAnchorElement>["role"]; title?: string; "aria-label"?: string; "aria-current"?: "page" }) {
+export function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildren; class?: string; role?: HTMLAttributes<HTMLAnchorElement>["role"]; title?: string; "aria-label"?: string; "aria-current"?: HTMLAttributes<HTMLAnchorElement>["aria-current"] }) {
   return <a {...rest} href={pathFor(to)} onClick={(event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();

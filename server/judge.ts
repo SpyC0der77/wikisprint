@@ -1,6 +1,8 @@
 // Run judging, kept free of Lakebed imports and database access so it can be tested on its own (see test/).
 // Anything that talks to Wikipedia or reads the clock is passed in.
 
+import { isDateKey } from "../shared/daily.ts";
+
 /** How far a claimed time may undercut the server's own clock (network latency both ways, plus margin). */
 export const SLACK_MS = 2500;
 /** Verified runs longer than this are saved but not ranked: checking them would take too many Wikipedia calls. */
@@ -32,7 +34,7 @@ export function parseRun(payload: string): ParsedRun | null {
     outcome: String(data.outcome ?? ""),
     timeMs: Math.round(timeMs),
     steps,
-    daily: typeof data.daily === "string" && /^\d{4}-\d{2}-\d{2}$/.test(data.daily) ? data.daily : undefined,
+    daily: typeof data.daily === "string" && isDateKey(data.daily) ? data.daily : undefined,
     rules: data.rules === "nofind" || data.rules === "links" ? data.rules : "classic",
     start: start && typeof start.at === "number" && typeof start.token === "string" ? { at: start.at, token: start.token } : undefined,
   };
@@ -185,7 +187,7 @@ export async function judgeRun(run: ParsedRun, deps: JudgeDeps): Promise<Judgeme
 
   const boards = [`${rulesPrefix(run.rules)}pair:${from}|${to}`];
   let daily = false;
-  if (run.daily && (run.daily === deps.dayKey(run.start.at) || run.daily === deps.dayKey(now))) {
+  if (run.daily && run.daily <= deps.dayKey(now)) {
     const pair = await deps.dailyPair(run.daily);
     if (pair && pair.from === from && pair.to === to) { boards.push(`${rulesPrefix(run.rules)}daily:${run.daily}`); daily = true; }
   }

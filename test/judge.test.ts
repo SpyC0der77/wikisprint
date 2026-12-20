@@ -51,6 +51,7 @@ test("parseRun drops invalid optional fields instead of rejecting the run", () =
     outcome: "finished", timeMs: 5000, rules: "classic", daily: undefined,
     steps: [{ title: "A" }, { title: "B" }], start: undefined,
   });
+  assert.equal(parseRun(JSON.stringify({ outcome: "finished", timeMs: 5000, daily: "2026-02-30", steps: [{ title: "A" }, { title: "B" }] }))?.daily, undefined);
   assert.equal(parseRun(JSON.stringify({ outcome: "finished", timeMs: 5000, steps: [{ title: "A" }, { title: "B" }], start: { at: "1", token: "x" } }))?.start, undefined);
 });
 
@@ -385,16 +386,24 @@ test("judgeRun adds the daily board only for that day's matching pair", async ()
   assert.deepEqual(unavailable.boards, ["pair:A|B"]);
 });
 
-test("judgeRun only looks up the daily pair for a date relevant to the run", async () => {
+test("judgeRun accepts daily archive dates in the past and rejects future dates", async () => {
   const start = await signed();
   let lookups = 0;
   const deps = makeDeps({
     dailyPair: async () => { lookups++; return { from: "A", to: "B" }; },
   });
-  // Neither the run's UTC start day nor the current UTC day.
-  const irrelevant = await judgeRun(makeRun({ daily: "2020-01-01", start }), deps);
-  assert.equal(irrelevant.daily, false);
-  assert.equal(lookups, 0);
+  // An archived past daily played today is checked against that day's pair.
+  const archived = await judgeRun(makeRun({ daily: "2020-01-01", start }), deps);
+  assert.deepEqual(archived, {
+    ranked: true, daily: true, boards: ["pair:A|B", "daily:2020-01-01"], provisional: false,
+  });
+  assert.equal(lookups, 1);
+
+  // A future date is ignored without asking for its pair.
+  const future = await judgeRun(makeRun({ daily: "2027-01-01", start }), deps);
+  assert.equal(future.daily, false);
+  assert.deepEqual(future.boards, ["pair:A|B"]);
+  assert.equal(lookups, 1);
 
   // A run crossing UTC midnight: either the start day or the check day is accepted.
   const lateStart = Date.UTC(2026, 11, 18, 23, 59, 30);
@@ -407,10 +416,6 @@ test("judgeRun only looks up the daily pair for a date relevant to the run", asy
     assert.equal(result.daily, true, daily);
     assert.ok(result.boards.includes(`daily:${daily}`));
   }
-  // A day that is neither the start day nor the check day is ignored.
-  const stale = await judgeRun(makeRun({ daily: "2026-12-17", start: await signed(lateStart) }), makeDeps({ now: earlyNow }));
-  assert.equal(stale.daily, false);
-  assert.deepEqual(stale.boards, ["pair:A|B"]);
 
   // Today's date in the run also counts.
   const today = dayKey(NOW);

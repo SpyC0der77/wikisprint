@@ -52,10 +52,11 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
   const started = race.startsAt !== null && now >= race.startsAt;
   const counting_down = race.startsAt !== null && now < race.startsAt;
   const done = started && race.racers.every((racer) => racer.status !== "racing");
+  const watching = started && !race.joined;
   return <main class="content-page dash race-page">
     <header class="page-head">
       <h1>{race.from} <span class="title-arrow" aria-hidden="true">→</span><span class="sr-only"> to </span> <em>{race.to}</em></h1>
-      <p class="page-meta">race · {MODE_LABEL[race.rules] ?? race.rules} · code {race.code} · {race.racers.length}/{RACE_MAX_PLAYERS} players</p>
+      <p class="page-meta">race · {MODE_LABEL[race.rules] ?? race.rules} · code {race.code} · {race.racers.length}/{RACE_MAX_PLAYERS} players{watching && <span class="chip">spectating · read-only</span>}</p>
     </header>
     {error && <p class="race-error" role="alert">{error}</p>}
     {race.startsAt === null && <section class="section">
@@ -78,7 +79,7 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
       <span class="race-ready">{race.joined ? "get ready" : "starting"}</span>
     </div>}
     {started && <section class="section">
-      <div class="section-head"><h2>standings</h2>{!race.joined && <span class="section-aside">This race already started. You're watching.</span>}</div>
+      <div class="section-head"><h2>standings</h2>{!race.joined && <span class="section-aside" role="status">This race already started. You're watching live — spectating is read-only.</span>}</div>
       <div class="panel">
         <ol class="race-standings">{raceStandings(race.racers).map((racer, i) => <li class={racer.me ? "race-me" : ""}>
           <span class="race-rank">{racer.status === "finished" ? i + 1 : "–"}</span>
@@ -87,7 +88,7 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
           <span class="race-clicks">{plural(racer.clicks, "click")}</span>
         </li>)}</ol>
         <div class="race-actions">
-          {done && onPlayAgain && <button class="button primary" disabled={busy} onClick={onPlayAgain}>new race, same pair</button>}
+          {done && race.joined && onPlayAgain && <button class="button primary" disabled={busy} onClick={onPlayAgain}>new race, same pair</button>}
           <button class="plain-button" onClick={onCopyLink}>copy race link</button>
         </div>
       </div>

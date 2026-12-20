@@ -16,7 +16,7 @@ import { client } from "./api";
 import { Link, pathFor, pairUrl, routeFromPath, setNavigate, type Page, type Route } from "./routing";
 import { checkPair, dailyPairFor, description, pairFromUrl, readList, wikiQuery } from "./pairs";
 import {
-  choose, computeStats, dailyBoard, dayKey, formatTime, boardForRun, pairSettingsKey, pbCandidates, plural, rulesLabel, runRules,
+  choose, computeStats, dailyBoard, dayKey, formatTime, boardForRun, pairSettingsKey, pbCandidates, rulesLabel, runEnds, runRules, shareText,
   type DailyPair, type Mode, type Outcome, type PreparedPair, type Rules, type Run, type Step,
 } from "./model";
 import { isDarkColor } from "./display";
@@ -28,6 +28,8 @@ import { AccountPage } from "./pages/account-page";
 import { PairPage } from "./pages/pair-page";
 import { RunPage, RouteGraph } from "./pages/run-page";
 import { LeaderboardsPage } from "./pages/leaderboards-page";
+import { AboutPage } from "./pages/about-page";
+import { ResultCard } from "./result-card";
 
 const logo = <svg viewBox="0 0 40 24" class="logo" fill="none" aria-hidden="true"><path d="M6 18C10 4 18 4 20 12s10 8 14-6" stroke="var(--main)" stroke-width="3" stroke-linecap="round"/><circle cx="6" cy="18" r="4.5" fill="var(--sub)"/><circle cx="34" cy="6" r="4.5" fill="var(--main)"/></svg>;
 
@@ -69,7 +71,7 @@ export function App() {
   const activeRules: Rules = raceRules ?? settings.rules;
   const pairView = route.page === "pair" && route.from && route.to ? { from: route.from, to: route.to } : null;
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
-  const dailyBoardData = client.useQuery("leaderboard", dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? dailyBoard(dayKey(), settings.rules) : "");
+  const dailyBoardData = client.useQuery("leaderboard", dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? dailyBoard(dailyPair.date, settings.rules) : "");
   const [desc, setDesc] = useState({ from: "", to: "" });
   const checkingLegacy = useRef<Set<string>>(new Set());
   const pushedLegacy = useRef<Set<string>>(new Set());
@@ -179,7 +181,7 @@ export function App() {
     return () => { viewport?.removeEventListener("resize", updateTopInset); viewport?.removeEventListener("scroll", updateTopInset); window.removeEventListener("resize", updateTopInset); };
   }, []);
   useEffect(() => { writeLocal(runs, settings); }, [runs, settings]);
-  useEffect(() => { void dailyPairFor(dayKey()).then((daily) => setDailyPair(daily)).catch(() => {}); }, []);
+  useEffect(() => { void dailyPairFor(dayKey()).then((daily) => setDailyPair((current) => current ?? daily)).catch(() => {}); }, []);
   useEffect(() => { if (pendingReplay.current && page === "play" && phase !== "running" && pair.from && pair.to) { pendingReplay.current = false; void start(); } }, [page, pair, phase]);
   useEffect(() => {
     if (!notice) return;
@@ -393,6 +395,10 @@ export function App() {
     try { await navigator.clipboard.writeText(text); setNotice(message); }
     catch { setNotice(text); }
   }
+  function copyRunResult(run: Run) {
+    const { from, to } = runEnds(run);
+    return copyText(shareText(run, settings.timerDecimals, pairUrl(from, to)), "Result copied.");
+  }
   async function ensureLegacyChecked(candidates: Run[]) {
     for (const run of candidates) {
       if (checkingLegacy.current.has(run.id)) continue;
@@ -423,6 +429,14 @@ export function App() {
   function startPair(from: string, to: string) {
     pendingReplay.current = true;
     setPair({ from, to });
+    reset();
+    setPage("play");
+  }
+  function playDaily(daily: DailyPair, rules: Rules) {
+    if (rules !== settings.rules) update("rules", rules);
+    pendingReplay.current = true;
+    setDailyPair(daily);
+    setPair({ from: daily.from, to: daily.to });
     reset();
     setPage("play");
   }
@@ -515,9 +529,10 @@ export function App() {
   }
   // The board's own copy lags until the outbox sends, so a better place from the finish check wins meanwhile.
   const boardMine = dailyBoardData?.mine ?? null;
-  const freshPlace = dailyPlace && dailyPlace.date === dayKey() && dailyPlace.rules === settings.rules ? dailyPlace : null;
+  const freshPlace = dailyPlace && dailyPair && dailyPlace.date === dailyPair.date && dailyPlace.rules === settings.rules ? dailyPlace : null;
   const dailyRank = freshPlace && (!boardMine || freshPlace.rank < boardMine.rank) ? freshPlace : boardMine;
   const stats = useMemo(() => computeStats(runs), [runs]);
+  const lastResultEnds = result ? runEnds(result) : pair;
   if (auth.isLoading) return <main class="loading-state">wikisprint</main>;
   const zen = page === "play" && mode === "zen" && phase !== "running";
   return <div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
@@ -545,9 +560,9 @@ export function App() {
       {settings.hudPosition === "bottom" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
     </div> : page === "play" ? <main class={`play-area ${zen ? "zen-area" : ""}`}>
       {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
-      {phase === "done" && result && <p class="last-result"><strong>{result.from}</strong> to <strong>{result.to}</strong> · {result.outcome === "finished" ? "in" : "failed after"} <em>{formatTime(result.timeMs, settings.timerDecimals)}s</em> · {plural(result.steps.length - 1, "click")}{result.daily ? " · daily" : ""}{runRules(result) !== "classic" ? ` · ${rulesLabel(runRules(result))}` : ""}</p>}
-      {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(`${result.from} → ${result.to} · ${formatTime(result.timeMs, settings.timerDecimals)}s · ${result.steps.length - 1} clicks\n${challengeUrl(result.from, result.to)}`, "Result copied.")}>copy result</button><button class="plain-button" onClick={() => void copyText(challengeUrl(result.from, result.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: result.steps[0]?.title ?? result.from, to: result.steps[result.steps.length - 1]?.title ?? result.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link><button class="plain-button" disabled={raceBusy} onClick={() => void newRace(result.steps[0]?.title ?? result.from, result.to, runRules(result))}>race a friend</button></div>}
-      {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">daily pair{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyRank ? ` · ranked #${dailyRank.rank} of ${dailyRank.total}` : ""}</p>}
+      {phase === "done" && result && <ResultCard key={result.id} run={result} decimals={settings.timerDecimals} onCopy={() => void copyRunResult(result)} />}
+      {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(challengeUrl(lastResultEnds.from, lastResultEnds.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: lastResultEnds.from, to: lastResultEnds.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link><button class="plain-button" disabled={raceBusy} onClick={() => void newRace(lastResultEnds.from, lastResultEnds.to, runRules(result))}>race a friend</button></div>}
+      {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">{dailyPair.date === dayKey() ? "daily pair" : `daily pair · ${dailyPair.date}`}{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyRank ? ` · ranked #${dailyRank.rank} of ${dailyRank.total}` : ""}</p>}
       {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run])} />}
       {phase === "done" && result && result.outcome === "finished" && <Leaderboard board={boardForRun(result)} heading={result.daily ? "daily leaderboard" : "pair leaderboard"} decimals={settings.timerDecimals} />}
       <section class="pair-picker" aria-label="Choose articles">
@@ -560,16 +575,16 @@ export function App() {
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); outbox.setSettings(JSON.stringify(next)); }} onClearRuns={clearAllRuns}/>} 
     {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onRace={(from, to) => void newRace(from, to)} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
-    {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} />}
+    {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} />}
     {page === "race" && phase !== "running" && <RacePage race={raceKey ? raceData : null} offset={raceOffset} decimals={settings.timerDecimals} busy={raceBusy} error={raceError}
       onJoin={() => void raceAction(() => joinRace(raceKey))}
       onLeave={() => void raceAction(async () => { await leaveRace(raceKey); setRaceCode(null); go({ page: "play" }); })}
       onStart={() => void raceAction(() => startRace(raceKey))}
       onCopyLink={() => void copyText(new URL(pathFor({ page: "race", code: raceKey }), location.origin).href, "Race link copied.")}
       onPlayAgain={raceData ? () => void newRace(raceData.from, raceData.to, raceData.rules as Rules) : undefined} />}
-    {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} />}
+    {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} onPlayDaily={playDaily} />}
     {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
-    {page === "about" && phase !== "running" && <main class="content-page"><h1>about</h1><p>Wikipedia speedrunning. Get from one article to another using only links, as fast as you can.</p><p>Choose your start and target, then follow links in Wikipedia until you reach it. Your time and route are saved automatically.</p><p><a href="https://en.wikipedia.org/wiki/Wikipedia:Vital_articles/Level_3" target="_blank" rel="noreferrer">Popular article list</a> · <a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">Wikipedia</a></p></main>}
+    {page === "about" && phase !== "running" && <AboutPage />}
     {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={clearAllRuns} />}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
   </div>;

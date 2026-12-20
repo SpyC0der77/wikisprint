@@ -26,20 +26,21 @@ npm run typecheck
 npm run check
 ```
 
-`npm test` runs `test/judge.test.ts` and `test/budget.test.ts`; `npm run typecheck` runs `npx lakebed check`; `npm run check` runs both.
+`npm test` runs `test/judge.test.ts`, `test/budget.test.ts`, and `test/model.test.ts`; `npm run typecheck` runs `npx lakebed check`; `npm run check` runs both.
 
 ## Capsule layout
 
 - `server/index.ts` defines the Lakebed schema, queries, and mutations.
 - `server/judge.ts` holds run parsing, start/finish token signing, Wikipedia route checks, the daily pair lookup, and run judging. It has no Lakebed imports so the tests can exercise it directly.
 - `client/index.tsx` is the app shell: play pair picker, keyboard shortcuts, themes/palette, race lobby wiring, and navigation. It uses the hooks below and the page components in `client/pages/`.
-- `client/pages/account-page.tsx`, `pair-page.tsx`, `run-page.tsx` (including the shortest-route comparison), and `leaderboards-page.tsx` render the non-play pages.
-- `client/use-run.ts` is the run engine (loading articles, clicking links, timing, quitting, finishing, and race start state).
+- `client/pages/account-page.tsx`, `pair-page.tsx`, `run-page.tsx` (including the shortest-route comparison), `leaderboards-page.tsx` (daily board, archive calendar, and your pairs), and `about-page.tsx` render the non-play pages.
+- `client/result-card.tsx` renders the finish-screen result card and its copy action.
+- `client/use-run.ts` is the run engine (loading articles, clicking links, timing, quitting, finishing, daily tagging, and race start state).
 - `client/use-cloud-sync.ts` merges local and cloud history, manages the signed-in history file, and runs the outbox hooks.
-- `client/model.ts` has client types, rule/board helpers, stats, streaks, and PB helpers.
+- `client/model.ts` has client types, rule/board helpers, stats, streaks, PB helpers, result summary/share formatting, and daily archive calendar helpers.
 - `client/pairs.ts` has the Wikipedia pair/daily lookup helpers; `client/storage.ts` handles local runs and merge; `client/routing.tsx` handles routes and links; `client/display.ts` has link hiding, list rendering, color, and sound helpers; `client/six-degrees.ts` wraps the Six Degrees API; `client/clock.ts` handles server time and start tokens; `client/api.ts` creates the typed Lakebed client; `client/ui.tsx` has shared page sections, headings, leaderboards, and run rows.
 - `client/style.ts` contains the interface and Wikipedia article styles.
-- `client/race.tsx` contains the race lobby, countdown, standings, and in-run opponent strip.
+- `client/race.tsx` contains the race lobby, countdown, standings, read-only spectator view, and in-run opponent strip.
 - `shared/daily.ts` holds the daily-pair seed and race constants used by both sides.
 - `shared/budget.ts` defines the write-budget levels, picks the current level, and sets race progress pacing/caps; `client/sync.ts` is the device outbox that follows them.
 - `client/history.ts` packs and reads a signed-in player's run-history file.
@@ -51,13 +52,25 @@ A finished run is ranked only if it passes three checks:
 
 - It carries a signed start time from `GET /api/clock`, and its claimed time is no shorter than the server's own clock allows (with 2.5s of slack).
 - Every click is a real link, checked against Wikipedia's link table. Back steps are fine when they return to a page already visited.
-- A daily run is for that day's pair, which the server stores the first time it's needed.
+- A daily run is for that day's pair, which the server stores the first time it's needed. Archive runs may name any past UTC date; future dates are ignored. A matching archive run joins both the pair board and that date's daily board.
 
 If Wikipedia can't be reached when a run finishes, the run is ranked provisionally: the player sees the result, and a provisional finish token is queued in the device outbox. On sync, the server rechecks provisional routes against Wikipedia (up to 3 per sync call). A route that verifies is put on its boards; one that is still unreachable stays queued and is retried later; one that turns out not to be real links is never ranked. Set `WIKISPRINT_CONTACT` (a URL or address) in `.env.lakebed.server` so Wikimedia's API sees a contact in the User-Agent. A race finish needs Wikipedia to confirm the route; an unreachable check leaves the racer unverified.
+
+## Daily archive
+
+The leaderboards page includes a month calendar of past daily pairs. Days with a finished daily run in your history are marked, and selecting a day opens `/leaderboards/<date>` for that day's daily board in the selected mode. Each daily card has a play button; playing an archived day or today's daily sets the run's `daily` date to that day, so it is checked against that day's pair and counts toward the archive completion marker. Mode switches on the leaderboard apply when playing a daily from there.
+
+## Result sharing and about page
+
+After a run, the finish screen shows a result card with the route, click count, and time. **copy result** copies a summary like `Paris → Banana · 4 clicks · 23.4s`, appends `daily <date>` and non-casual mode tags when relevant, and puts the pair's challenge link on the next line. The run page has the same copy result action.
+
+`/about` explains how to play, the casual/normal/link list modes, daily pairs and the archive, ranking and provisional checks, races and read-only spectating, and sharing.
 
 ## Races
 
 "race a friend" creates a room at `/race/<code>` for up to 8 players. The host starts a 5-second countdown, everyone's clock starts at the same server time. Progress updates follow the write budget below; with two or more racers the gap is at least 2.5s for each racer in the room, and each racer sends at most 24 progress updates per race. Solo racers send no progress updates.
+
+Opening an already-started race link as a non-participant shows the live standings in read-only spectator mode. The page makes no race writes (no join, progress, finish, or leave), marks the view as read-only, and hides the "new race, same pair" action. Spectators can still copy the race link.
 
 ## Write budget
 

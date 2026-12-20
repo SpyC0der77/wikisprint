@@ -2,12 +2,21 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { Link } from "../routing";
 import { Section, PageHead, ModeSwitch, LeaderboardBody, pairTitle } from "../ui";
 import { dailyPairFor } from "../pairs";
-import { dailyBoard, dayKey, formatTime, rulesLabel, runRules, type DailyPair, type Rules, type Run } from "../model";
+import {
+  completedDailyDays, dailyBoard, dayKey, formatTime, monthCalendar, rulesLabel, runRules, shiftMonth,
+  type DailyPair, type Rules, type Run,
+} from "../model";
 
-export function LeaderboardsPage({ initialRules, date, runs, decimals }: { initialRules: Rules; date?: string; runs: Run[]; decimals: number }) {
+const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
+
+export function LeaderboardsPage({ initialRules, date, runs, decimals, onPlayDaily }: {
+  initialRules: Rules; date?: string; runs: Run[]; decimals: number; onPlayDaily: (pair: DailyPair, rules: Rules) => void;
+}) {
   const [rules, setRules] = useState<Rules>(initialRules);
   const today = dayKey();
   const day = date ?? today;
+  const [month, setMonth] = useState(() => day.slice(0, 7));
+  useEffect(() => { setMonth(day.slice(0, 7)); }, [day]);
   const [daily, setDaily] = useState<{ status: "loading" | "failed" | "done"; pair: DailyPair | null }>({ status: "loading", pair: null });
   useEffect(() => {
     if (day > today) return;
@@ -29,6 +38,11 @@ export function LeaderboardsPage({ initialRules, date, runs, decimals }: { initi
     }
     return [...pairs.values()].slice(0, 15);
   }, [runs, rules]);
+  const completed = useMemo(() => completedDailyDays(runs), [runs]);
+  const cells = useMemo(() => monthCalendar(month), [month]);
+  const [year, monthNumber] = month.split("-").map(Number);
+  const monthLabel = new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+  const currentMonth = today.slice(0, 7);
   const dayNav = <nav class="day-nav" aria-label="Choose a day">
     <Link class="day-step" to={{ page: "leaderboards", date: shift(-1) }} aria-label="previous day" title="previous day">←</Link>
     <span class="day-label">{label}{day !== today && <small>{day}</small>}</span>
@@ -45,7 +59,8 @@ export function LeaderboardsPage({ initialRules, date, runs, decimals }: { initi
               <div class="daily-pair-card">
                 {daily.status === "done" && daily.pair ? <>
                   <Link class="daily-pair-title" to={{ page: "pair", from: daily.pair.from, to: daily.pair.to }}>{pairTitle(daily.pair.from, daily.pair.to)}</Link>
-                  <span class="daily-pair-sub">{day === today ? "today's daily pair" : `daily pair for ${label}`}</span>
+                  <span class="daily-pair-sub">{day === today ? "today's daily pair" : `daily pair for ${label} · archive`}</span>
+                  <button type="button" class="settings-action daily-play" onClick={() => onPlayDaily(daily.pair!, rules)}>{day === today ? "play today's daily" : `play ${label}'s daily`}</button>
                 </> : <span class="daily-pair-sub">{daily.status === "failed" ? "The daily pair for this day couldn't be loaded." : "loading the daily pair…"}</span>}
               </div>
               <LeaderboardBody board={dailyBoard(day, rules)} decimals={decimals} />
@@ -54,6 +69,29 @@ export function LeaderboardsPage({ initialRules, date, runs, decimals }: { initi
         </Section>
       </div>
       <div class="dash-col">
+        <Section title="daily archive" aside={<span>● completed</span>}>
+          <div class="panel daily-archive">
+            <div class="cal-head">
+              <button type="button" class="day-step cal-nav" onClick={() => setMonth((m) => shiftMonth(m, -1))} aria-label="previous month" title="previous month">←</button>
+              <span class="cal-month">{monthLabel}</span>
+              <button type="button" class="day-step cal-nav" onClick={() => setMonth((m) => shiftMonth(m, 1))} disabled={month >= currentMonth} aria-label="next month" title="next month">→</button>
+            </div>
+            <div class="cal-weekdays" aria-hidden="true">{WEEKDAYS.map((name, i) => <span key={i}>{name}</span>)}</div>
+            <div class="cal-grid">
+              {cells.map((cell, i) => {
+                if (!cell) return <span key={`pad-${i}`} class="cal-day cal-pad" aria-hidden="true" />;
+                const number = Number(cell.slice(8));
+                if (cell > today) return <span key={cell} class="cal-day cal-off" aria-label={`${cell}, upcoming`}>{number}</span>;
+                const classes = ["cal-day", cell === day ? "cal-selected" : "", cell === today ? "cal-today" : "", completed.has(cell) ? "cal-completed" : ""].filter(Boolean).join(" ");
+                return <Link key={cell} class={classes} to={cell === today ? { page: "leaderboards" } : { page: "leaderboards", date: cell }}
+                  aria-label={`${cell}${cell === today ? ", today" : ""}${completed.has(cell) ? ", completed" : ""}`} aria-current={cell === day ? "date" : undefined}>
+                  {number}{completed.has(cell) && <span class="cal-dot" aria-hidden="true" />}
+                </Link>;
+              })}
+            </div>
+            <p class="daily-archive-note">{completed.size === 0 ? "Finish a daily pair to mark the day here." : `${completed.size} ${completed.size === 1 ? "day" : "days"} completed. Pick a past day to see its leaderboard or replay it.`}</p>
+          </div>
+        </Section>
         <Section title={`your pairs · ${rulesLabel(rules)}`} aside={played.length ? <span>best · finishes</span> : undefined}>
           <div class="panel">
             {played.length === 0 ? <p class="leaderboard-empty">Finish a run in {rulesLabel(rules)} mode and its pair shows up here, with a link to its leaderboard.</p> : played.map((entry) => <Link class="history-row" to={{ page: "pair", from: entry.from, to: entry.to }}><span>{entry.from} → {entry.to}</span><span>{formatTime(entry.best, decimals)}s</span><span>{entry.count}×</span></Link>)}

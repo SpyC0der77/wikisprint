@@ -16,6 +16,43 @@ export type DailyPair = { date: string; from: string; to: string };
 
 export const formatTime = (ms: number, decimals = 1) => (ms / 1000).toFixed(decimals);
 export const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
+export const outcomeLabel = (outcome: Outcome) => outcome === "finished" ? "finished" : outcome === "time" ? "out of time" : outcome === "clicks" ? "out of clicks" : "quit";
+/** The canonical start and target titles of a run. Unfinished runs still point at their original target. */
+export function runEnds(run: Run) {
+  return {
+    from: run.steps[0]?.title ?? run.from,
+    to: run.outcome === "finished" ? run.steps[run.steps.length - 1]?.title ?? run.to : run.to,
+  };
+}
+/** A compact shareable summary: "Paris → Banana · 4 clicks · 23.4s". */
+export function runSummary(run: Run, decimals = 1) {
+  const { from, to } = runEnds(run);
+  const clicks = Math.max(0, run.steps.length - 1);
+  if (run.outcome === "finished") return `${from} → ${to} · ${plural(clicks, "click")} · ${formatTime(run.timeMs, decimals)}s`;
+  return `${from} → ${to} · ${plural(clicks, "click")} · ${outcomeLabel(run.outcome)} after ${formatTime(run.timeMs, decimals)}s`;
+}
+/** The copied result: summary, optional mode/daily tags, and the challenge link on its own line. */
+export function shareText(run: Run, decimals: number, url: string) {
+  const tags = [run.daily ? `daily ${run.daily}` : "", runRules(run) !== "classic" ? rulesLabel(runRules(run)) : ""].filter(Boolean);
+  return `${runSummary(run, decimals)}${tags.length ? ` · ${tags.join(" · ")}` : ""}${url ? `\n${url}` : ""}`;
+}
+/** Days in a YYYY-MM month laid out in Sunday-first weeks, with nulls padding the first and last weeks. */
+export function monthCalendar(month: string) {
+  const [year, mon] = month.split("-").map(Number);
+  const cells: (string | null)[] = Array.from({ length: new Date(Date.UTC(year, mon - 1, 1)).getUTCDay() }, () => null);
+  const days = new Date(Date.UTC(year, mon, 0)).getUTCDate();
+  for (let day = 1; day <= days; day++) cells.push(`${month}-${String(day).padStart(2, "0")}`);
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+export function shiftMonth(month: string, delta: number) {
+  const [year, mon] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, mon - 1 + delta, 1)).toISOString().slice(0, 7);
+}
+/** Days where a finished daily run was recorded, for the archive calendar. */
+export function completedDailyDays(runs: Run[]) {
+  return new Set(runs.filter((run) => run.outcome === "finished" && run.daily).map((run) => run.daily as string));
+}
 // Classic boards keep their original keys; other modes get a prefix so their times never mix.
 export const rulesPrefix = (rules: Rules) => (rules === "classic" ? "" : `${rules}/`);
 export const dailyBoard = (date: string, rules: Rules) => `${rulesPrefix(rules)}daily:${date}`;

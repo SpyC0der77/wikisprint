@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { THEMES, isDark } from "../shared/themes";
 import type { Settings } from "./settings-data";
-import { choose, dayKey, type DailyPair, type Mode, type Outcome, type Rules, type Run, type Step } from "./model";
+import { choose, type DailyPair, type Mode, type Outcome, type Rules, type Run, type Step } from "./model";
 import { cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
 import { serverStamp } from "./clock";
 import { hideLinkText, linkListHtml, playTone } from "./display";
@@ -106,7 +106,7 @@ export function useRun(options: UseRunOptions) {
     if (phaseRef.current !== "running") return;
     const { settings, pair, activeRules, mode, dailyPair, setNotice, setRuns, onSave, onEnd } = optionsRef.current;
     const started = startedAtRef.current;
-    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt: started, timeMs: Math.round(timeMs), outcome, steps: finalSteps, rules: activeRules, ...(runStart.current ? { start: runStart.current } : {}), ...(dailyPair?.date === dayKey() && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
+    const run: Run = { id: crypto.randomUUID(), from: pair.from, to: pair.to, mode, startedAt: started, timeMs: Math.round(timeMs), outcome, steps: finalSteps, rules: activeRules, ...(runStart.current ? { start: runStart.current } : {}), ...(dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? { daily: dailyPair.date } : {}) };
     setRuns((prev) => [run, ...prev]);
     setResult(run); setPhase("done"); phaseRef.current = "done"; setArticle(null); setNotice("");
     document.documentElement.classList.remove("in-run");

@@ -5,7 +5,7 @@ import { boardForRun, formatTime, rulesLabel, runRules, plural, type Run } from 
 import { cachedArticle, loadArticle } from "../wiki";
 import { shortestPaths } from "../six-degrees";
 
-export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onReplay }: { run: Run | null; loaded: boolean; legacyBroken: boolean; decimals: number; ensureLegacy: (run: Run) => void; onReplay: (run: Run) => void }) {
+export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onReplay, onCopyResult }: { run: Run | null; loaded: boolean; legacyBroken: boolean; decimals: number; ensureLegacy: (run: Run) => void; onReplay: (run: Run) => void; onCopyResult: (run: Run) => void }) {
   if (!run) return <main class="content-page dash">
     <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "profile" }]]} title="run not found"
       meta={loaded ? "This run isn't in your history. Runs are only visible to the player who made them." : "Loading your runs…"} />
@@ -17,7 +17,7 @@ export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onR
   return <main class="content-page dash">
     <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "run", id: run.id }]]} title={pairTitle(from, to)}
       meta={<>{new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {run.mode} · {rulesLabel(runRules(run))}{run.daily && <span class="chip">daily {run.daily}</span>}{legacyBroken && <span class="chip chip-warn">route no longer exists</span>}</>}
-      actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
+      actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><button class="plain-button" onClick={() => onCopyResult(run)}>copy result</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
     <dl class="panel stat-grid stat-strip">
       <div class="stat-hero"><dt>{finished ? "time" : "result"}</dt><dd>{finished ? `${formatTime(run.timeMs, decimals)}s` : run.outcome}</dd></div>
       <div><dt>clicks</dt><dd>{clicks}</dd></div>

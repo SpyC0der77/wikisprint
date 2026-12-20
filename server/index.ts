@@ -1,7 +1,7 @@
 import { capsule, endpoint, json, mutation, number, query, string, table, userId, type QueryServerContext, type ServerContext } from "lakebed/server";
 import popular from "../lib/popular.json";
 import { pickBudget, type Budget } from "../shared/budget";
-import { RACE_CODE_RE, RACE_COUNTDOWN_MS, RACE_MAX_PLAYERS, dailyCandidates, dayKey } from "../shared/daily";
+import { RACE_CODE_RE, RACE_COUNTDOWN_MS, RACE_MAX_PLAYERS, dailyCandidates, dayKey, isDateKey } from "../shared/daily";
 import {
   SLACK_MS, computeDaily as computeDailyWith, finishMessage, judgeRun as judgeRunWith, parseRun, sha256, sign, startToken, toBase64Url,
   verifyRoute as verifyRouteWith, type Judgement, type ParsedRun, type Step,
@@ -273,7 +273,7 @@ export default capsule({
     }),
     daily: endpoint({ method: "GET", path: "/api/daily", readOnly: true }, async (ctx, req) => {
       const date = req.query.get("date") ?? "";
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > dayKey(Date.now() + 14 * 3600_000)) return json({ error: "bad date" }, { status: 400 });
+      if (!isDateKey(date) || date > dayKey(Date.now() + 14 * 3600_000)) return json({ error: "bad date" }, { status: 400 });
       useContact(ctx);
       const stored = await storedDaily(ctx, date);
       if (stored) return json({ date, from: stored.from, to: stored.to, stored: true });
