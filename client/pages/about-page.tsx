@@ -23,7 +23,7 @@ export function AboutPage() {
     </Section>
     <Section title="daily pairs and the archive">
       <div class="panel about-copy">
-        <p>Every UTC day has one daily pair shared by everyone. Finish it to appear on that day's daily board and build a daily streak. The <Link to={{ page: "leaderboards" }}>leaderboards</Link> have a calendar of past daily pairs; days you've completed are marked, and you can open any past day to view its board or play its daily pair again. Archive runs are checked against that day's pair just like today's.</p>
+        <p>Every UTC day has one daily pair shared by everyone. Finish it to appear on that day's daily board and build a daily streak. The <Link to={{ page: "leaderboards" }}>leaderboards</Link> switch has a daily option next to the three modes, showing that day's board for each mode, along with a calendar of past daily pairs; days you've completed are marked, and you can open any past day to view its boards or play its daily pair again. Archive runs are checked against that day's pair just like today's.</p>
       </div>
     </Section>
     <Section title="how ranking works">

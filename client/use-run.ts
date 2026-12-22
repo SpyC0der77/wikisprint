@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { THEMES, isDark } from "../shared/themes";
 import type { Settings } from "./settings-data";
 import { choose, type DailyPair, type Mode, type Outcome, type Rules, type Run, type Step } from "./model";
-import { cleanTitle, loadArticle, prefetchArticle, type Article } from "./wiki";
+import { cleanTitle, clearArticlePrefetches, loadArticle, prefetchArticle, type Article } from "./wiki";
 import { serverStamp } from "./clock";
 import { hideLinkText, linkListHtml, playTone } from "./display";
 
@@ -85,7 +85,10 @@ export function useRun(options: UseRunOptions) {
     if (settings.banned.some((name) => cleanTitle(name) === cleanTitle(title))) { setNotice(`${title} is on your banned list.`); return; }
     setLoading(true);
     try {
-      const next = await loadArticle(title);
+      const requested = loadArticle(title);
+      clearArticlePrefetches();
+      const next = await requested;
+      if (phaseRef.current !== "running") return;
       if (settings.clickSound !== "off") playTone(settings.clickSound, settings.volume);
       const started = startedAtRef.current;
       const step: Step = { title: next.title, at: Date.now() - started, ...(back ? { back: true } : cleanTitle(title) !== next.title ? { via: cleanTitle(title) } : {}) };
@@ -95,11 +98,9 @@ export function useRun(options: UseRunOptions) {
       onStep(nextSteps, next);
       if (next.title === pair.to) end("finished", Date.now() - started, nextSteps);
       else if (settings.clickLimit && nextSteps.length - 1 >= settings.clickLimit) end("clicks", Date.now() - started, nextSteps);
-      else for (const ahead of next.links.slice(0, settings.prefetchLinks)) prefetchArticle(ahead);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Couldn't open that article.");
-    }
-    setLoading(false);
+    } finally { setLoading(false); }
   }
 
   function end(outcome: Outcome, timeMs = Date.now() - startedAtRef.current, finalSteps = stepsRef.current, autoNext = true) {
@@ -172,7 +173,12 @@ export function useRun(options: UseRunOptions) {
       if (title) prefetchArticle(title);
     };
     articleHost.current.addEventListener("pointerover", onHover);
-    return () => { visibleObserver.current?.disconnect(); articleHost.current?.removeEventListener("pointerover", onHover); };
+    const host = articleHost.current;
+    return () => {
+      visibleObserver.current?.disconnect();
+      host.removeEventListener("pointerover", onHover);
+      clearArticlePrefetches();
+    };
   }, [article, options.pair.to]);
 
   const currentTime = phase === "running" ? Math.max(0, now - startedAt) : 0;

@@ -1,7 +1,7 @@
 import type { ComponentChildren, HTMLAttributes } from "preact";
 import { RACE_CODE_RE, isDateKey } from "../shared/daily";
 
-export type Page = "play" | "settings" | "about" | "profile" | "pair" | "run" | "leaderboards" | "race" | "missing";
+export type Page = "play" | "settings" | "about" | "profile" | "pair" | "run" | "result" | "leaderboards" | "race" | "missing";
 export type Route = { page: Page; from?: string; to?: string; id?: string; date?: string; code?: string };
 const encodeTitle = (title: string) => encodeURIComponent(title.replace(/ /g, "_"));
 const decodePart = (part: string) => { try { return decodeURIComponent(part); } catch { return ""; } };
@@ -17,6 +17,7 @@ export function routeFromPath(pathname: string): Route {
   }
   if (head === "race" && rest.length === 1 && RACE_CODE_RE.test(rest[0])) return { page: "race", code: rest[0] };
   if (head === "run" && rest.length === 1 && decodePart(rest[0])) return { page: "run", id: decodePart(rest[0]) };
+  if (head === "result" && rest.length === 1 && decodePart(rest[0])) return { page: "result", id: decodePart(rest[0]) };
   return { page: "missing" };
 }
 export function pathFor(route: Route) {
@@ -26,6 +27,7 @@ export function pathFor(route: Route) {
     case "leaderboards": return route.date ? `/leaderboards/${route.date}` : "/leaderboards";
     case "pair": return `/pair/${encodeTitle(route.from ?? "")}/${encodeTitle(route.to ?? "")}`;
     case "run": return `/run/${encodeURIComponent(route.id ?? "")}`;
+    case "result": return `/result/${encodeURIComponent(route.id ?? "")}`;
     case "race": return `/race/${route.code ?? ""}`;
     case "missing": return location.pathname;
     default: return `/${route.page}`;

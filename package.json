@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "npx lakebed check",
-    "test": "node --test test/judge.test.ts test/budget.test.ts test/model.test.ts",
+    "test": "node --test test/judge.test.ts test/budget.test.ts test/model.test.ts test/wiki.test.ts",
     "check": "npm run typecheck && npm test"
   }
 }

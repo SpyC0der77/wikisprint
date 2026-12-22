@@ -26,14 +26,14 @@ npm run typecheck
 npm run check
 ```
 
-`npm test` runs `test/judge.test.ts`, `test/budget.test.ts`, and `test/model.test.ts`; `npm run typecheck` runs `npx lakebed check`; `npm run check` runs both.
+`npm test` runs the judge, budget, model, and article queue tests. `npm run typecheck` runs `npx lakebed check`. `npm run check` runs both.
 
 ## Capsule layout
 
 - `server/index.ts` defines the Lakebed schema, queries, and mutations.
 - `server/judge.ts` holds run parsing, start/finish token signing, Wikipedia route checks, the daily pair lookup, and run judging. It has no Lakebed imports so the tests can exercise it directly.
 - `client/index.tsx` is the app shell: play pair picker, keyboard shortcuts, themes/palette, race lobby wiring, and navigation. It uses the hooks below and the page components in `client/pages/`.
-- `client/pages/account-page.tsx`, `pair-page.tsx`, `run-page.tsx` (including the shortest-route comparison), `leaderboards-page.tsx` (daily board, archive calendar, and your pairs), and `about-page.tsx` render the non-play pages.
+- `client/pages/account-page.tsx`, `pair-page.tsx`, `run-page.tsx` (including the shortest-route comparison), `result-page.tsx` (the standalone post-run page), `leaderboards-page.tsx` (daily view, mode boards, archive calendar, and your pairs), and `about-page.tsx` render the non-play pages.
 - `client/result-card.tsx` renders the finish-screen result card and its copy action.
 - `client/use-run.ts` is the run engine (loading articles, clicking links, timing, quitting, finishing, daily tagging, and race start state).
 - `client/use-cloud-sync.ts` merges local and cloud history, manages the signed-in history file, and runs the outbox hooks.
@@ -58,11 +58,11 @@ If Wikipedia can't be reached when a run finishes, the run is ranked provisional
 
 ## Daily archive
 
-The leaderboards page includes a month calendar of past daily pairs. Days with a finished daily run in your history are marked, and selecting a day opens `/leaderboards/<date>` for that day's daily board in the selected mode. Each daily card has a play button; playing an archived day or today's daily sets the run's `daily` date to that day, so it is checked against that day's pair and counts toward the archive completion marker. Mode switches on the leaderboard apply when playing a daily from there.
+The leaderboards page has a month calendar of past daily pairs. Days with a finished daily run in your history are marked, and selecting a day opens `/leaderboards/<date>`. The leaderboard mode switch has a **daily** option next to casual, normal, and link list: the daily view shows that day's daily board for each of the three modes, and the mode views keep their daily board, archive calendar, and your pairs. Each daily board has a play button; playing an archived day or today's daily sets the run's `daily` date to that day, so it is checked against that day's pair and counts toward the archive completion marker. Each play button uses that board's mode.
 
 ## Result sharing and about page
 
-After a run, the finish screen shows a result card with the route, click count, and time. **copy result** copies a summary like `Paris → Banana · 4 clicks · 23.4s`, appends `daily <date>` and non-casual mode tags when relevant, and puts the pair's challenge link on the next line. The run page has the same copy result action.
+After a run (other than a zen run, which moves on to the next pair), the app opens a standalone result page at `/result/<id>` showing the result card with the route, click count, and time, plus the result actions, leaderboard, and optional route comparison. It has no pair selector; replay or returning to play goes back to the play page. **copy result** copies a summary like `Paris → Banana · 4 clicks · 23.4s`, appends `daily <date>` and non-casual mode tags when relevant, and puts the pair's challenge link on the next line. The run page has the same copy result action.
 
 `/about` explains how to play, the casual/normal/link list modes, daily pairs and the archive, ranking and provisional checks, races and read-only spectating, and sharing.
 

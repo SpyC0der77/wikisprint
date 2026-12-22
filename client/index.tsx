@@ -16,20 +16,20 @@ import { client } from "./api";
 import { Link, pathFor, pairUrl, routeFromPath, setNavigate, type Page, type Route } from "./routing";
 import { checkPair, dailyPairFor, description, pairFromUrl, readList, wikiQuery } from "./pairs";
 import {
-  choose, computeStats, dailyBoard, dayKey, formatTime, boardForRun, pairSettingsKey, pbCandidates, rulesLabel, runEnds, runRules, shareText,
+  choose, computeStats, dailyBoard, dayKey, formatTime, pairSettingsKey, pbCandidates, rulesLabel, runEnds, runRules, shareText,
   type DailyPair, type Mode, type Outcome, type PreparedPair, type Rules, type Run, type Step,
 } from "./model";
 import { isDarkColor } from "./display";
 import { readLocal, writeLocal } from "./storage";
 import { useCloudSync } from "./use-cloud-sync";
 import { useRun } from "./use-run";
-import { Leaderboard, ModeSwitch } from "./ui";
+import { ModeSwitch } from "./ui";
 import { AccountPage } from "./pages/account-page";
 import { PairPage } from "./pages/pair-page";
-import { RunPage, RouteGraph } from "./pages/run-page";
+import { RunPage } from "./pages/run-page";
+import { ResultPage } from "./pages/result-page";
 import { LeaderboardsPage } from "./pages/leaderboards-page";
 import { AboutPage } from "./pages/about-page";
-import { ResultCard } from "./result-card";
 
 const logo = <svg viewBox="0 0 40 24" class="logo" fill="none" aria-hidden="true"><path d="M6 18C10 4 18 4 20 12s10 8 14-6" stroke="var(--main)" stroke-width="3" stroke-linecap="round"/><circle cx="6" cy="18" r="4.5" fill="var(--sub)"/><circle cx="34" cy="6" r="4.5" fill="var(--main)"/></svg>;
 
@@ -43,6 +43,7 @@ export function App() {
   const { outbox, clearAllRuns, serverLegacyAt, identityLoaded, cloudLoaded } = useCloudSync({ signedIn: auth.isSignedIn, runs, setRuns, setSettings, saved });
 
   const [dailyPlace, setDailyPlace] = useState<{ date: string; rules: Rules; rank: number; total: number } | null>(null);
+  const [checkingRuns, setCheckingRuns] = useState<ReadonlySet<string>>(() => new Set());
   const [modeOverride, setModeOverride] = useState<Mode | null>(null);
   const mode = modeOverride ?? settings.defaultMode;
   const [pair, setPair] = useState(pairFromUrl);
@@ -115,7 +116,11 @@ export function App() {
     onStep: (nextSteps, next) => { if (racing.current && next.title !== pair.to) sendRaceProgress(racing.current, nextSteps.length - 1, next.title); },
     onEnd: (run, outcome) => {
       const code = racing.current;
-      if (!code) return false;
+      if (!code) {
+        // Zen keeps rolling into another pair; every other run opens its own result page.
+        if (run.mode !== "zen") go({ page: "result", id: run.id }, true);
+        return false;
+      }
       racing.current = null;
       window.clearTimeout(progressTimer.current);
       setRaceRules(null);
@@ -183,6 +188,8 @@ export function App() {
   useEffect(() => { writeLocal(runs, settings); }, [runs, settings]);
   useEffect(() => { void dailyPairFor(dayKey()).then((daily) => setDailyPair((current) => current ?? daily)).catch(() => {}); }, []);
   useEffect(() => { if (pendingReplay.current && page === "play" && phase !== "running" && pair.from && pair.to) { pendingReplay.current = false; void start(); } }, [page, pair, phase]);
+  // Leaving a finished run for play puts the page back in pair-picker mode.
+  useEffect(() => { if (page === "play" && phase === "done") reset(); }, [page, phase]);
   useEffect(() => {
     if (!notice) return;
     setNoticeLeaving(false);
@@ -454,13 +461,18 @@ export function App() {
     const payload = JSON.stringify(run);
     const base = { runId: run.id, startedAt: run.startedAt, payload };
     if (run.outcome !== "finished") { outbox.addRun(base, false); return; }
+    setCheckingRuns((prev) => new Set(prev).add(run.id));
     const check = await checkRun(run.id, payload);
+    setCheckingRuns((prev) => {
+      const remaining = new Set(prev);
+      remaining.delete(run.id);
+      return remaining;
+    });
     if (!check?.ranked || !check.finish || !check.boards) {
       if (check?.reason) setNotice(check.reason);
-      outbox.addRun(base, false);
+      outbox.addRun(base, false, check?.reason ?? "Leaderboard verification was unavailable.");
       return;
     }
-    if (check.provisional) setNotice("Wikipedia couldn't check this route yet. It will be ranked once it can be verified.");
     // Show where the run placed now; the board itself catches up when the outbox sends.
     const daily = check.provisional ? undefined : check.places?.find((place) => place.board.includes("daily:"));
     if (daily?.rank && run.daily) setDailyPlace({ date: run.daily, rules: runRules(run), rank: daily.rank, total: daily.total });
@@ -532,7 +544,7 @@ export function App() {
   const freshPlace = dailyPlace && dailyPair && dailyPlace.date === dailyPair.date && dailyPlace.rules === settings.rules ? dailyPlace : null;
   const dailyRank = freshPlace && (!boardMine || freshPlace.rank < boardMine.rank) ? freshPlace : boardMine;
   const stats = useMemo(() => computeStats(runs), [runs]);
-  const lastResultEnds = result ? runEnds(result) : pair;
+  const resultRun = page === "result" && route.id ? runs.find((run) => run.id === route.id) ?? (result?.id === route.id ? result : null) : null;
   if (auth.isLoading) return <main class="loading-state">wikisprint</main>;
   const zen = page === "play" && mode === "zen" && phase !== "running";
   return <div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
@@ -560,11 +572,7 @@ export function App() {
       {settings.hudPosition === "bottom" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
     </div> : page === "play" ? <main class={`play-area ${zen ? "zen-area" : ""}`}>
       {zen && <button class="zen-label" onClick={() => setModeOverride("sprint")} title="Leave zen mode (z)">zen mode</button>}
-      {phase === "done" && result && <ResultCard key={result.id} run={result} decimals={settings.timerDecimals} onCopy={() => void copyRunResult(result)} />}
-      {phase === "done" && result && <div class="result-actions"><button class="plain-button" disabled={loading} onClick={() => void start()}>replay</button><button class="plain-button" onClick={() => void copyText(challengeUrl(lastResultEnds.from, lastResultEnds.to), "Challenge link copied.")}>copy link</button><Link class="plain-button" to={{ page: "pair", from: lastResultEnds.from, to: lastResultEnds.to }}>pair page</Link><Link class="plain-button" to={{ page: "run", id: result.id }}>run page</Link><button class="plain-button" disabled={raceBusy} onClick={() => void newRace(lastResultEnds.from, lastResultEnds.to, runRules(result))}>race a friend</button></div>}
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">{dailyPair.date === dayKey() ? "daily pair" : `daily pair · ${dailyPair.date}`}{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyRank ? ` · ranked #${dailyRank.rank} of ${dailyRank.total}` : ""}</p>}
-      {phase === "done" && result && settings.optimalRoute && <RouteGraph key={result.id} result={result} legacyBroken={legacyRuns.has(result.id)} ensureLegacy={(run) => void ensureLegacyChecked([run])} />}
-      {phase === "done" && result && result.outcome === "finished" && <Leaderboard board={boardForRun(result)} heading={result.daily ? "daily leaderboard" : "pair leaderboard"} decimals={settings.timerDecimals} />}
       <section class="pair-picker" aria-label="Choose articles">
         {!zen && <div class="play-mode-bar"><ModeSwitch value={settings.rules} onChange={(rules) => update("rules", rules)} /></div>}
         <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><ArticleSearch label="Start article" placeholder="start article" value={pair.from} onInput={(value) => setPair((p) => ({ ...p, from: value }))} onPick={(title) => setPair((p) => ({ ...p, from: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.from : ""}</p></div></div>
@@ -576,6 +584,7 @@ export function App() {
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); outbox.setSettings(JSON.stringify(next)); }} onClearRuns={clearAllRuns}/>} 
     {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onRace={(from, to) => void newRace(from, to)} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
     {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} />}
+    {page === "result" && phase !== "running" && <ResultPage id={route.id ?? ""} run={resultRun} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} optimalRoute={settings.optimalRoute} streak={stats.streak} ranking={resultRun && checkingRuns.has(resultRun.id) ? { status: "checking" } : outbox.rankingFor(route.id ?? "")} loading={loading} raceBusy={raceBusy} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} onCopyLink={(from, to) => void copyText(challengeUrl(from, to), "Challenge link copied.")} onRace={(from, to, rules) => void newRace(from, to, rules)} />}
     {page === "race" && phase !== "running" && <RacePage race={raceKey ? raceData : null} offset={raceOffset} decimals={settings.timerDecimals} busy={raceBusy} error={raceError}
       onJoin={() => void raceAction(() => joinRace(raceKey))}
       onLeave={() => void raceAction(async () => { await leaveRace(raceKey); setRaceCode(null); go({ page: "play" }); })}

@@ -14,7 +14,9 @@ const cache = new Map<string, Article>();
 const queued = new Map<string, Job>();
 const lanes: Record<Priority, Job[]> = { urgent: [], background: [] };
 let draining = false;
+let inFlight: { job: Job; controller: AbortController } | undefined;
 let lastRequestAt = 0;
+let retryAfter = 0;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -45,14 +47,33 @@ export function prefetchArticle(title: string) {
   void request(key, "background").catch(() => {});
 }
 
+export function clearArticlePrefetches() {
+  const reason = new DOMException("Prefetch cancelled", "AbortError");
+  for (const job of lanes.background.splice(0)) {
+    queued.delete(job.title);
+    job.reject(reason);
+  }
+  cancelBackgroundFetch();
+}
+
+function cancelBackgroundFetch() {
+  if (inFlight?.job.priority !== "background") return;
+  queued.delete(inFlight.job.title);
+  inFlight.controller.abort();
+}
+
 function request(title: string, priority: Priority): Promise<Article> {
   const ready = cache.get(title);
   if (ready) return Promise.resolve(ready);
   const active = queued.get(title);
   if (active) {
-    if (priority === "urgent") promote(active);
+    if (priority === "urgent") {
+      promote(active);
+      cancelBackgroundFetch();
+    }
     return active.promise;
   }
+  if (priority === "urgent") cancelBackgroundFetch();
   let resolve!: Job["resolve"], reject!: Job["reject"];
   const promise = new Promise<Article>((res, rej) => { resolve = res; reject = rej; });
   const job: Job = { title, priority, promise, resolve, reject };
@@ -64,8 +85,10 @@ function request(title: string, priority: Priority): Promise<Article> {
 
 function promote(job: Job) {
   if (job.priority === "urgent") return;
-  lanes.background.splice(lanes.background.indexOf(job), 1);
   job.priority = "urgent";
+  const index = lanes.background.indexOf(job);
+  if (index < 0) return;
+  lanes.background.splice(index, 1);
   lanes.urgent.push(job);
 }
 
@@ -74,20 +97,28 @@ async function drain() {
   draining = true;
   try {
     for (let job = lanes.urgent.shift() ?? lanes.background.shift(); job; job = lanes.urgent.shift() ?? lanes.background.shift()) {
-      try { job.resolve(await fetchArticle(job.title)); }
+      const controller = new AbortController();
+      inFlight = { job, controller };
+      try { job.resolve(await fetchArticle(job, controller.signal)); }
       catch (error) { job.reject(error); }
-      finally { queued.delete(job.title); }
+      finally {
+        if (queued.get(job.title) === job) queued.delete(job.title);
+        inFlight = undefined;
+      }
     }
   } finally {
     draining = false;
   }
 }
 
-async function fetchArticle(title: string): Promise<Article> {
+async function fetchArticle(job: Job, signal: AbortSignal): Promise<Article> {
+  const { title } = job;
   const slug = title.replace(/ /g, "_");
-  const response = await fetchArticleHtml(`${ARTICLE_API}${encodeURIComponent(slug)}`);
+  const response = await fetchArticleHtml(`${ARTICLE_API}${encodeURIComponent(slug)}`, job, signal);
   if (response.ok) {
-    const article = parseArticle(await response.text(), title, slug);
+    const html = await response.text();
+    signal.throwIfAborted();
+    const article = parseArticle(html, title, slug);
     cache.set(title, article); cache.set(article.title, article);
     return article;
   }
@@ -96,18 +127,21 @@ async function fetchArticle(title: string): Promise<Article> {
   throw new Error("Wikipedia couldn't open that article.");
 }
 
-async function fetchArticleHtml(url: string) {
+async function fetchArticleHtml(url: string, job: Job, signal: AbortSignal) {
   for (let attempt = 0; ; attempt++) {
-    await pace();
-    const response = await fetch(url);
-    if (response.status !== 429 || attempt >= RETRY_DELAYS.length) return response;
-    await sleep(RETRY_DELAYS[attempt]);
+    await pace(signal);
+    const response = await fetch(url, { signal });
+    signal.throwIfAborted();
+    if (response.status !== 429) return response;
+    retryAfter = Date.now() + RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)];
+    if (job.priority === "background" || attempt >= RETRY_DELAYS.length) return response;
   }
 }
 
-async function pace() {
-  const wait = REQUEST_GAP - (Date.now() - lastRequestAt);
+async function pace(signal: AbortSignal) {
+  const wait = Math.max(lastRequestAt + REQUEST_GAP, retryAfter) - Date.now();
   if (wait > 0) await sleep(wait);
+  signal.throwIfAborted();
   lastRequestAt = Date.now();
 }
 

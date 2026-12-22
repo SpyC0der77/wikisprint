@@ -23,7 +23,12 @@ export type Check = { ranked: boolean; reason?: string; provisional?: boolean; d
 /** Asks the server to judge a finished run, which costs no write. Null if the server couldn't be reached. */
 export async function checkRun(runId: string, payload: string): Promise<Check | null> {
   try {
-    const response = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json", ...identityHeaders() }, body: JSON.stringify({ runId, payload }) });
+    const response = await fetch("/api/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...identityHeaders() },
+      body: JSON.stringify({ runId, payload }),
+      signal: AbortSignal.timeout(20_000),
+    });
     if (!response.ok) return null;
     const data = await response.json() as Check & { budget?: unknown };
     noteBudget(data.budget);
@@ -33,7 +38,10 @@ export async function checkRun(runId: string, payload: string): Promise<Check | 
 
 type OutRun = { runId: string; startedAt: number; payload: string; finish?: string; boards?: string[]; provisional?: boolean };
 type Verdict = { runId: string; broken: boolean; at: number };
-type Box = { runs: OutRun[]; verdicts: Verdict[]; settings?: string; since: number | null };
+type Receipt = { runId: string; status: "ranked" | "verified" | "unranked" | "posting-failed"; detail?: string };
+export type RankingStatus = { status: Receipt["status"] | "checking" | "pending" | "queued" | "unknown"; detail?: string };
+type Box = { runs: OutRun[]; verdicts: Verdict[]; receipts: Receipt[]; settings?: string; since: number | null };
+type SyncResult = { deferred?: string[]; results?: Receipt[] };
 
 const OUTBOX_KEY = "wikisprint.outbox.v1";
 const MAX_RUNS_PER_SYNC = 100;
@@ -47,10 +55,11 @@ function loadBox(): Box {
     return {
       runs: Array.isArray(value.runs) ? value.runs : [],
       verdicts: Array.isArray(value.verdicts) ? value.verdicts : [],
+      receipts: Array.isArray(value.receipts) ? value.receipts : [],
       settings: typeof value.settings === "string" ? value.settings : undefined,
       since: typeof value.since === "number" ? value.since : null,
     };
-  } catch { return { runs: [], verdicts: [], since: null }; }
+  } catch { return { runs: [], verdicts: [], receipts: [], since: null }; }
 }
 
 export type Outbox = ReturnType<typeof createOutbox>;
@@ -63,9 +72,10 @@ export type OutboxHooks = {
   prepare?: () => Promise<Record<string, unknown> | null>;
   sent?: (result: unknown, extra: Record<string, unknown> | null) => void;
   failed?: (extra: Record<string, unknown> | null) => void;
+  rankingChanged?: () => void;
 };
 
-export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: OutboxHooks = {}) {
+export function createOutbox(send: (batch: string) => Promise<SyncResult>, hooks: OutboxHooks = {}) {
   let box = loadBox();
   let timer: number | undefined;
   let dueAt = Infinity;
@@ -73,6 +83,11 @@ export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: O
   const persist = () => { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(box)); } catch {} };
   const empty = () => !box.runs.length && !box.verdicts.length && box.settings === undefined;
   const idle = () => empty() && !hooks.pending?.();
+
+  function remember(receipts: Receipt[]) {
+    const updated = new Set(receipts.map((receipt) => receipt.runId));
+    box.receipts = [...box.receipts.filter((receipt) => !updated.has(receipt.runId)), ...receipts].slice(-500);
+  }
 
   /** Sends within `delay`, or sooner if a send is already due sooner. */
   function within(delay: number) {
@@ -111,12 +126,18 @@ export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: O
       const result = await send(JSON.stringify({ runs, verdicts, ...(settings !== undefined ? { settings } : {}), ...(extra ?? {}) }));
       hooks.sent?.(result, extra);
       // Provisional runs the server couldn't check against Wikipedia yet stay queued for another try.
-      const deferred = new Set(Array.isArray((result as { deferred?: unknown } | null)?.deferred)
-        ? ((result as { deferred: unknown[] }).deferred.filter((id): id is string => typeof id === "string"))
-        : []);
-      const sentRuns = new Set(runs.filter((run) => !deferred.has(run.runId)).map((run) => run.runId));
+      const deferred = new Set(result?.deferred ?? []);
+      const sentRuns = new Set(runs.filter((run) => !deferred.has(run.runId)));
+      const received = new Map(result?.results?.map((receipt) => [receipt.runId, receipt]));
+      const receipts: Receipt[] = [];
+      for (const run of box.runs) {
+        if (!sentRuns.has(run) || !run.finish) continue;
+        receipts.push(received.get(run.runId) ?? { runId: run.runId, status: "posting-failed" });
+      }
+      remember(receipts);
       box = {
-        runs: box.runs.filter((run) => !sentRuns.has(run.runId)),
+        runs: box.runs.filter((run) => !sentRuns.has(run)),
+        receipts: box.receipts,
         verdicts: box.verdicts.filter((verdict) => !verdicts.includes(verdict)),
         // Settings changed while sending stay queued.
         settings: box.settings === settings ? undefined : box.settings,
@@ -124,6 +145,7 @@ export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: O
       };
       if (!empty()) box.since = Date.now();
       persist();
+      if (receipts.length) hooks.rankingChanged?.();
       sending = false;
       if (!idle()) {
         const otherToSend = box.runs.some((run) => !deferred.has(run.runId)) || box.verdicts.length > 0 || box.settings !== undefined || !!hooks.pending?.();
@@ -144,9 +166,16 @@ export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: O
     /** Something outside the outbox (see hooks.pending) wants sending within `delay`. */
     poke: within,
     /** A run just played. Urgent when it changes a board people can see. */
-    addRun(run: OutRun, urgent: boolean) {
+    addRun(run: OutRun, urgent: boolean, unrankedReason?: string) {
       box.runs = [...box.runs.filter((queued) => queued.runId !== run.runId), run];
+      if (unrankedReason) remember([{ runId: run.runId, status: "unranked", detail: unrankedReason }]);
       touched(urgent ? budget.urgentFlushMs : budget.flushMs);
+      if (run.finish || unrankedReason) hooks.rankingChanged?.();
+    },
+    rankingFor(runId: string): RankingStatus {
+      const queued = box.runs.find((run) => run.runId === runId);
+      if (queued?.finish) return { status: queued.provisional ? "pending" : "queued" };
+      return box.receipts.find((receipt) => receipt.runId === runId) ?? { status: "unknown" };
     },
     /** Runs this device has that the server doesn't (found when the cloud copy loads). */
     addMissing(runs: OutRun[]) {
@@ -168,7 +197,7 @@ export function createOutbox(send: (batch: string) => Promise<unknown>, hooks: O
     pendingSettings: () => box.settings,
     hasRun: (runId: string) => box.runs.some((run) => run.runId === runId),
     clearRuns() {
-      box = { ...box, runs: [], verdicts: [] };
+      box = { ...box, runs: [], verdicts: [], receipts: [] };
       persist();
     },
     /** After a page load: send what an earlier visit left waiting, sooner if it has waited its full time already. */

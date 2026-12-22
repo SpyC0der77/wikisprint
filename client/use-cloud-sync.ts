@@ -1,5 +1,5 @@
 // Cloud history, device outbox, and the merge between local runs and a signed-in player's history file.
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { client } from "./api";
 import { createOutbox, currentBudget } from "./sync";
 import { packHistory, readHistory } from "./history";
@@ -35,12 +35,14 @@ export function useCloudSync({
   signedInRef.current = signedIn;
   const identityLoaded = useRef(false);
   const serverLegacyAt = useRef<Map<string, number>>(new Map());
+  const [, setRankingVersion] = useState(0);
   // Saves wait here and go out together (see sync.ts): the deploy's daily writes are shared by every player.
   const outbox = useMemo(() => createOutbox((batch) => syncRef.current(batch), {
     pending: () => signedInRef.current && historyFile.current.dirty,
     prepare: prepareHistory,
     sent: historySent,
     failed: (extra) => { if (extra?.history) dropUpload(); },
+    rankingChanged: () => setRankingVersion((version) => version + 1),
   }), []);
 
   function markHistoryDirty() {

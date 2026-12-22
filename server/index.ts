@@ -83,6 +83,7 @@ async function recordScore(ctx: Ctx, ownerId: string, name: string, board: strin
   } else if (existing.name !== name) {
     await ctx.db.scores.update(existing.id, { name });
   }
+  return !existing || timeMs < existing.timeMs || existing.runId === runId;
 }
 
 type RaceView = {
@@ -370,7 +371,7 @@ export default capsule({
      * Everything a player's device saves, sent together to spare the deploy's daily writes: runs the server lacks
      * (each with a finish token if it was ranked at its finish), checked-route verdicts, and settings.
      */
-    sync: mutation(async (ctx, batch: string): Promise<{ saved: number; history: "ok" | "conflict" | null; deferred: string[] }> => {
+    sync: mutation(async (ctx, batch: string) => {
       const identity = ctx.auth.requireIdentity();
       const { userId } = identity;
       if (batch.length > 600_000) throw new Error("Too much to save at once.");
@@ -410,6 +411,7 @@ export default capsule({
       let saved = 0;
       // Provisional runs whose route still couldn't be checked; the device keeps them and sends them again later.
       const deferred: string[] = [];
+      const results: { runId: string; status: "ranked" | "verified" | "unranked" | "posting-failed" }[] = [];
       let provisionalChecks = 0;
       for (const item of items) {
         const { runId, startedAt, payload, finish, boards, provisional } = item ?? {};
@@ -436,14 +438,22 @@ export default capsule({
           useContact(ctx);
           const verdict = await verifyRoute(run.steps);
           if (verdict === "unknown") { deferred.push(runId); continue; }
-          if (verdict === "bad") continue;
+          if (verdict === "bad") {
+            results.push({ runId, status: "unranked" });
+            continue;
+          }
         }
+        let posted = false;
+        let postingFailed = false;
         for (const board of boards) {
-          try { await recordScore(ctx, userId, name, board, runId, run.timeMs, run.steps.length - 1); } catch { /* the run itself is saved */ }
+          try {
+            if (await recordScore(ctx, userId, name, board, runId, run.timeMs, run.steps.length - 1)) posted = true;
+          } catch { postingFailed = true; }
           // The first ranked daily run of a day fixes that day's pair, so it can't shift if Wikipedia changes later.
           const daily = /^(?:[a-z]+\/)?daily:(\d{4}-\d{2}-\d{2})$/.exec(board);
           if (daily && !(await storedDaily(ctx, daily[1]))) await ctx.db.dailies.insert({ date: daily[1], from: run.steps[0].title, to: run.steps[run.steps.length - 1].title });
         }
+        results.push({ runId, status: posted ? "ranked" : postingFailed ? "posting-failed" : "verified" });
       }
       // A guest's database copy is a small backup: their newest runs. The full history stays on their device.
       if (kept.length > GUEST_RUNS) {
@@ -478,7 +488,7 @@ export default capsule({
           await ctx.db.settings.insert({ ownerId: userId, payload: data.settings });
         }
       }
-      return { saved, history: historyResult, deferred };
+      return { saved, history: historyResult, deferred, results };
     }),
     /** Deletes the player's runs and scores. Returns the history file's key so the browser can delete the file. */
     clearRuns: mutation(async (ctx): Promise<string | null> => {
