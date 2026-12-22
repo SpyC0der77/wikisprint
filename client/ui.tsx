@@ -1,6 +1,6 @@
 // Shared page furniture: headings, sections, leaderboards and run rows.
 import type { ComponentChildren } from "preact";
-import { client } from "./api";
+import { api, useQuery } from "./api";
 import { Link, type Route } from "./routing";
 import { RULES, formatTime, plural, type Rules, type Run } from "./model";
 
@@ -27,10 +27,10 @@ export function ModeSwitch({ value, onChange, label = "Mode" }: { value: Rules; 
 }
 
 export function LeaderboardBody({ board, decimals }: { board: string; decimals: number }) {
-  const data = client.useQuery("leaderboard", board);
+  const data = useQuery(api.game.leaderboard, { board });
   if (!data) return <p class="leaderboard-empty">loading…</p>;
   return <>
-    {data.entries.length === 0 ? <p class="leaderboard-empty">No finishers yet. Be the first on this board.</p> : <ol class="lb-table">{data.entries.map((entry, i) => <li class={entry.mine ? "lb-mine" : ""}><span class="lb-rank">{i + 1}</span><span class="lb-name">{entry.name}</span><span class="lb-time">{formatTime(entry.timeMs, decimals)}s</span><span class="lb-clicks">{plural(entry.clicks, "click")}</span></li>)}</ol>}
+    {data.entries.length === 0 ? <p class="leaderboard-empty">No finishers yet. Be the first on this board.</p> : <ol class="lb-table">{data.entries.map((entry, i) => <li class={entry.mine ? "lb-mine" : ""}><span class="lb-rank">{i + 1}</span><span class="lb-name">{entry.profileKey ? <Link to={{ page: "player", id: entry.profileKey }}>{entry.name}</Link> : entry.name}</span><span class="lb-time">{formatTime(entry.timeMs, decimals)}s</span><span class="lb-clicks">{plural(entry.clicks, "click")}</span></li>)}</ol>}
     {data.mine ? <p class="leaderboard-mine">you're #{data.mine.rank} of {data.mine.total}{data.mine.total > 1 ? ` · faster than ${data.mine.beatenPct}% of finishers` : ""} · {formatTime(data.mine.timeMs, decimals)}s</p> : data.total > 0 ? <p class="leaderboard-note">{plural(data.total, "finisher")} so far. Finish to join the board.</p> : null}
   </>;
 }

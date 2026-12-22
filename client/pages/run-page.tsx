@@ -39,7 +39,7 @@ export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onR
         {finished ? <Leaderboard panel board={boardForRun(run)} heading={run.daily ? "daily leaderboard" : "pair leaderboard"} decimals={decimals} /> : <Section title="leaderboard"><div class="panel"><p class="leaderboard-empty">Only finished runs go on the leaderboard.</p></div></Section>}
       </div>
     </div>
-    {finished && <Section title="vs. the shortest route"><div class="panel"><RouteGraph key={run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} /></div></Section>}
+    {finished && <Section title="vs. the shortest route"><div class="panel"><RouteGraph key={"RouteGraph-" + run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} /></div></Section>}
   </main>;
 }
 

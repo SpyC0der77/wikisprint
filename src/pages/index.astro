@@ -1,0 +1,16 @@
+---
+import App from "../../client/bootstrap";
+import "../base.css";
+import { styles } from "../../client/style";
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="/favicon.svg" />
+    <title>wikisprint</title>
+    <style is:inline set:html={styles}></style>
+  </head>
+  <body><div id="app"><App client:only="preact" /></div></body>
+</html>

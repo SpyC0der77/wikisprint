@@ -1,8 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { RACE_MAX_PLAYERS } from "../shared/daily";
 
-export type Racer = { name: string; clicks: number; current: string; status: string; finishMs: number | null; host: boolean; me: boolean };
-export type RaceView = { code: string; from: string; to: string; rules: string; startsAt: number | null; isHost: boolean; joined: boolean; racers: Racer[] };
+import type { Racer, RaceView } from "../shared/race";
+export type { Racer, RaceView } from "../shared/race";
 
 const MODE_LABEL: Record<string, string> = { classic: "casual", nofind: "normal", links: "link list" };
 const STATUS_ORDER: Record<string, number> = { finished: 0, racing: 1, unverified: 2, quit: 3 };

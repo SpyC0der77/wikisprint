@@ -81,8 +81,8 @@ export function ResultPage({ id, run, loaded, legacyBroken, decimals, optimalRou
   const { from, to } = runEnds(run);
   const finished = run.outcome === "finished";
   return <main class="content-page result-page">
-    <ResultCard key={run.id} run={run} decimals={decimals} onCopy={() => onCopyResult(run)} />
-    {finished && <VerificationBadge key={run.id} ranking={ranking} legacyBroken={legacyBroken} />}
+    <ResultCard key={"ResultCard-" + run.id} run={run} decimals={decimals} onCopy={() => onCopyResult(run)} />
+    {finished && <VerificationBadge key={"VerificationBadge-" + run.id} ranking={ranking} legacyBroken={legacyBroken} />}
     <div class="result-actions">
       <button type="button" class="plain-button" disabled={loading} onClick={() => onReplay(run)}>replay</button>
       <button type="button" class="plain-button" onClick={() => onCopyLink(from, to)}>copy link</button>
@@ -91,7 +91,7 @@ export function ResultPage({ id, run, loaded, legacyBroken, decimals, optimalRou
       <button type="button" class="plain-button" disabled={raceBusy} onClick={() => onRace(from, to, runRules(run))}>race a friend</button>
     </div>
     {run.daily && <p class="daily-line">{run.daily === dayKey() ? "daily pair" : `daily pair · ${run.daily}`}{streak ? ` · ${streak}-day streak` : ""}</p>}
-    {optimalRoute && <RouteGraph key={run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} />}
+    {optimalRoute && <RouteGraph key={"RouteGraph-" + run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} />}
     {finished && <Leaderboard board={boardForRun(run)} heading={run.daily ? "daily leaderboard" : "pair leaderboard"} decimals={decimals} />}
   </main>;
 }

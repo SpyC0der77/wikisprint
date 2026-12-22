@@ -1,15 +1,17 @@
 import { useState } from "preact/hooks";
-import { SignInWithGoogle, signOut } from "lakebed/client";
+import { SignInWithGoogle } from "../auth";
+import { useAuthActions } from "@convex-dev/auth/react";
 import { Link } from "../routing";
 import { Section, PageHead, Leaderboard, RunRow } from "../ui";
 import { dailyBoard, dayKey, formatTime, plural, rulesLabel, runRules, type Rules, type Run, type Stats } from "../model";
 
 export function AccountPage({ rules, signedIn, name, stats, runs, legacyRuns, decimals, onClear }: { rules: Rules; signedIn: boolean; name?: string | null; stats: Stats; runs: Run[]; legacyRuns: Set<string>; decimals: number; onClear: () => void }) {
+  const { signOut } = useAuthActions();
   const [shown, setShown] = useState(30);
   const time = (ms: number | null) => (ms === null ? "—" : `${formatTime(ms, decimals)}s`);
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["account", { page: "profile" }]]} title={signedIn ? (name || "your account") : "your account"}
-      meta={signedIn ? "Your runs and settings sync across devices." : "Playing as a guest in this browser. Guest history keeps your last 500 runs here, with 50 backed up on the server. Sign in and everything you've played stays with your account, plus syncs across devices."}
+      meta={signedIn ? "Your runs and settings sync across devices." : "Playing as a guest in this browser. Sign in to keep your history and sync across devices."}
       actions={signedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary" />} />
     <Section title="overview" aside={<span>sprint {stats.sprint.total} runs · {stats.sprint.percent}% reached · zen {stats.zen.total} runs · {stats.zen.percent}% reached</span>}>
       <dl class="panel stat-grid stat-grid-4">

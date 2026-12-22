@@ -34,14 +34,14 @@ export function AboutPage() {
           <li><strong>Real links.</strong> Every click is checked against Wikipedia's current link table. Going back is allowed only to a page already visited. Routes longer than 120 clicks are not verified.</li>
           <li><strong>Correct pair and daily.</strong> The run must start and end at the pair it claims. A daily run must also match the daily pair for the day it names.</li>
         </ul>
-        <p>If Wikipedia cannot be reached when a run finishes, the run is shown as <strong>ranked provisionally</strong>. Its finish is queued and the server rechecks the route later (up to three checks per sync); a route that verifies joins the boards, one that is still unreachable stays queued, and one that turns out to use fake links is never ranked.</p>
+        <p>If Wikipedia cannot be reached when a run finishes, the run shows <strong>verification pending</strong>. The server retries automatically and posts the score when the route verifies.</p>
         <p>Failed or unverified runs stay in your history but do not appear on leaderboards. Older runs whose links have since changed on Wikipedia are marked <strong>legacy</strong>. The full set of board keys and race pacing rules is in the project README.</p>
       </div>
     </Section>
     <Section title="races">
       <div class="panel about-copy">
         <p>"race a friend" creates a room link for up to 8 players on the same pair and mode. Everyone joins the lobby; the host starts a 5-second countdown, and every racer's clock starts from the same server time, so arriving late does not give you a shorter run.</p>
-        <p>Standings update live while racers run. Progress updates are paced to fit the deploy's write budget, so opponents may appear only when they change articles or finish. A race finish is checked against Wikipedia; a route that cannot be confirmed is marked <strong>unverified</strong>.</p>
+        <p>Standings update as racers change articles or finish. A race finish is checked against Wikipedia. A route that cannot be confirmed is marked <strong>unverified</strong>.</p>
         <p>Opening a race link after it has started puts you in <strong>read-only spectator mode</strong>: you see the live standings and results without joining the race or sending any writes. Race rooms are cleared after a day.</p>
       </div>
     </Section>

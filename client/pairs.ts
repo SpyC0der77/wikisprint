@@ -1,3 +1,4 @@
+import { api, convex } from "./api";
 // Wikipedia lookups used to choose pairs and today's daily pair.
 import popular from "../lib/popular.json";
 import { dailyCandidates } from "../shared/daily";
@@ -56,11 +57,8 @@ export function dailyPairFor(date: string): Promise<DailyPair> {
 async function prepareDailyPair(date: string): Promise<DailyPair> {
   // The server owns the daily pair (it checks daily runs against it), so ask it first.
   try {
-    const response = await fetch(`/api/daily?date=${date}`);
-    if (response.ok) {
-      const data = await response.json() as { from?: unknown; to?: unknown };
-      if (typeof data.from === "string" && typeof data.to === "string") return { date, from: data.from, to: data.to };
-    }
+    const data = await convex.action(api.game.daily, { date });
+    if ("from" in data) return { date, from: data.from, to: data.to };
   } catch { /* fall back to working it out here, the same way */ }
   for (const [from, to] of dailyCandidates(date, popular as string[])) {
     const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);

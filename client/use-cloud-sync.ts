@@ -1,16 +1,19 @@
-// Cloud history, device outbox, and the merge between local runs and a signed-in player's history file.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { client } from "./api";
-import { createOutbox, currentBudget } from "./sync";
-import { packHistory, readHistory } from "./history";
-import { DEFAULTS, cleanSettings, type Settings } from "./settings-data";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "../convex/_generated/api";
+import { cleanSettings, type Settings } from "./settings-data";
 import type { Run } from "./model";
-import { GUEST_SERVER_RUNS, mergeRuns } from "./storage";
+import type { RankingStatus } from "./sync";
+import { mergeRuns } from "./storage";
 
 type SetRuns = (update: Run[] | ((prev: Run[]) => Run[])) => void;
-
+type Status = "ranked" | "verified" | "pending" | "unranked" | "posting-failed" | "unknown";
 export function useCloudSync({
-  signedIn, runs, setRuns, setSettings, saved,
+  signedIn,
+  runs,
+  setRuns,
+  setSettings,
+  saved,
 }: {
   signedIn: boolean;
   runs: Run[];
@@ -18,133 +21,108 @@ export function useCloudSync({
   setSettings: (settings: Settings) => void;
   saved: { current: { runs: Run[]; settings: Settings } };
 }) {
-  const cloud = client.useQuery("myData");
-  const clearCloudRuns = client.useMutation("clearRuns");
-  const sync = client.useMutation("sync");
-  const syncRef = useRef(sync);
-  syncRef.current = sync;
-  // A signed-in player's history file (see history.ts). key: the file this device's runs include. dirty: runs
-  // changed since. base: the runs list last known to match the file, so loading it doesn't count as a change.
-  // ready: the file was read (or there is none), so uploading can't lose runs.
-  const historyFile = useRef<{ key: string | null; ready: boolean; dirty: boolean; version: number; base: Run[] | null; upload: { key: string; version: number } | null }>({ key: null, ready: false, dirty: false, version: 0, base: null, upload: null });
-  const runsRef = useRef<Run[]>(runs);
-  runsRef.current = runs;
-  const cloudRef = useRef<typeof cloud>(cloud);
-  cloudRef.current = cloud;
-  const signedInRef = useRef(signedIn);
-  signedInRef.current = signedIn;
+  const cloud = useQuery(api.history.list, {});
+  const player = useQuery(api.identity.current, {});
+  const saveRun = useMutation(api.history.saveRun);
+  const saveSettings = useMutation(api.history.saveSettings);
+  const clear = useMutation(api.history.clearRuns);
+  const saveVerdict = useMutation(api.history.verdict);
   const identityLoaded = useRef(false);
-  const serverLegacyAt = useRef<Map<string, number>>(new Map());
-  const [, setRankingVersion] = useState(0);
-  // Saves wait here and go out together (see sync.ts): the deploy's daily writes are shared by every player.
-  const outbox = useMemo(() => createOutbox((batch) => syncRef.current(batch), {
-    pending: () => signedInRef.current && historyFile.current.dirty,
-    prepare: prepareHistory,
-    sent: historySent,
-    failed: (extra) => { if (extra?.history) dropUpload(); },
-    rankingChanged: () => setRankingVersion((version) => version + 1),
-  }), []);
-
-  function markHistoryDirty() {
-    historyFile.current.dirty = true;
-    historyFile.current.version++;
-    outbox.poke(currentBudget().flushMs);
-  }
-  /** Uploads a new history file for the next sync. If another device saved a newer one, merges it in first. */
-  async function prepareHistory(): Promise<Record<string, unknown> | null> {
-    if (!signedInRef.current || !historyFile.current.ready || !historyFile.current.dirty) return null;
-    const current = cloudRef.current?.history ?? null;
-    if (!current) historyFile.current.key = null;
-    else if (current.key !== historyFile.current.key) {
-      const theirs = await readHistory<Run>(current.url);
-      const merged = mergeRuns(theirs, runsRef.current);
-      runsRef.current = merged;
-      historyFile.current.base = merged;
-      setRuns(merged);
-      historyFile.current.key = current.key;
+  const serverLegacyAt = useRef(new Map<string, number>());
+  const owner = useRef<string | null>(null);
+  const latest = useRef(runs);
+  latest.current = runs;
+  const statuses = useRef(new Map<string, RankingStatus>());
+  const [, refresh] = useState(0);
+  const mutations = useRef({ saveRun, saveSettings, clear });
+  mutations.current = { saveRun, saveSettings, clear };
+  useEffect(() => {
+    if (!player || !cloud) return;
+    const changed = owner.current !== player.userId;
+    if (changed) {
+      owner.current = player.userId;
+      identityLoaded.current = false;
+      statuses.current.clear();
+      serverLegacyAt.current.clear();
     }
-    const all = runsRef.current;
-    const version = historyFile.current.version;
-    const uploaded = await client.storage.upload(await packHistory(all));
-    historyFile.current.upload = { key: uploaded.key, version };
-    return { history: { key: uploaded.key, url: uploaded.url, count: all.length, replaces: historyFile.current.key } };
-  }
-  function historySent(result: unknown, extra: Record<string, unknown> | null) {
-    const upload = historyFile.current.upload;
-    if (!extra?.history || !upload) return;
-    historyFile.current.upload = null;
-    if ((result as { history?: unknown } | null)?.history === "ok") {
-      const old = historyFile.current.key;
-      historyFile.current.key = upload.key;
-      if (old && old !== upload.key) void client.storage.delete(old).catch(() => {});
-      if (historyFile.current.version === upload.version) historyFile.current.dirty = false;
+    const remote: Run[] = [];
+    for (const row of cloud.runs) {
+      try {
+        const run = JSON.parse(row.payload) as Run;
+        if (!run || typeof run.id !== "string") continue;
+        if (row.legacyAt !== undefined) {
+          run.legacyAt = row.legacyAt;
+          run.legacy = row.legacy;
+          serverLegacyAt.current.set(run.id, row.legacyAt);
+        }
+        remote.push(run);
+      } catch {
+        continue;
+      }
+      if (row.status && row.status !== "unknown")
+        statuses.current.set(row.runId, {
+          status: row.status as RankingStatus["status"],
+          detail: statuses.current.get(row.runId)?.detail,
+        });
+    }
+    if (!identityLoaded.current) {
+      const merged = mergeRuns(remote, latest.current, saved.current.runs);
+      setRuns(merged);
+      const ids = new Set(cloud.runs.map((row) => row.runId));
+      for (const run of merged)
+        if (!ids.has(run.id))
+          void mutations.current
+            .saveRun({ runId: run.id, startedAt: run.startedAt, payload: JSON.stringify(run), status: "unknown" })
+            .catch(() => {});
+      if (cloud.settings) {
+        try {
+          setSettings(cleanSettings(JSON.parse(cloud.settings)));
+        } catch {}
+      }
+      identityLoaded.current = true;
     } else {
-      // Another device saved first. Drop this upload; the next send reads their file, merges, and uploads again.
-      void client.storage.delete(upload.key).catch(() => {});
-      outbox.poke(5_000);
+      setRuns((prev) => {
+        const merged = mergeRuns(prev, remote);
+        return JSON.stringify(merged) === JSON.stringify(prev) ? prev : merged;
+      });
     }
-  }
-  function dropUpload() {
-    const upload = historyFile.current.upload;
-    historyFile.current.upload = null;
-    if (upload) void client.storage.delete(upload.key).catch(() => {});
-  }
+    refresh((n) => n + 1);
+  }, [cloud, player?.userId, signedIn]);
+  const outbox = useMemo(
+    () => ({
+      async addRun(run: { runId: string; startedAt: number; payload: string }, status: Status, detail?: string) {
+        statuses.current.set(run.runId, { status, detail });
+        refresh((n) => n + 1);
+        // Successful and provisional checks already update history in the scoring transaction.
+        if (status === "ranked" || status === "verified" || status === "pending") return true;
+        try {
+          await mutations.current.saveRun({ ...run, status });
+          return true;
+        } catch {
+          statuses.current.set(run.runId, {
+            status: "posting-failed",
+            detail: "The run is saved on this device.",
+          });
+          refresh((n) => n + 1);
+          return false;
+        }
+      },
+      rankingFor(id: string): RankingStatus {
+        return statuses.current.get(id) ?? { status: "unknown" };
+      },
+      addVerdict(verdict: { runId: string; broken: boolean; at: number }) {
+        void saveVerdict(verdict).catch(() => {});
+      },
+      setSettings(payload: string) {
+        void mutations.current.saveSettings({ payload }).catch(() => {});
+      },
+    }),
+    [saveVerdict],
+  );
   function clearAllRuns() {
-    const none: Run[] = [];
-    setRuns(none);
-    outbox.clearRuns();
-    historyFile.current = { key: null, ready: historyFile.current.ready, dirty: false, version: historyFile.current.version + 1, base: none, upload: null };
-    void clearCloudRuns().then((key) => { if (key) void client.storage.delete(key).catch(() => {}); }).catch(() => {});
+    setRuns([]);
+    statuses.current.clear();
+    void mutations.current.clear().catch(() => {});
   }
-
-  // Send what's waiting when the tab is hidden: the player may be leaving, and the send replaces the timed one.
-  useEffect(() => {
-    const onHide = () => { if (document.visibilityState === "hidden") void outbox.flush(); };
-    document.addEventListener("visibilitychange", onHide);
-    return () => document.removeEventListener("visibilitychange", onHide);
-  }, []);
-
-  useEffect(() => {
-    if (!cloud || identityLoaded.current) return;
-    identityLoaded.current = true;
-    void (async () => {
-      const serverRuns = cloud.runs.map((payload) => { try { return JSON.parse(payload) as Run; } catch { return null; } }).filter((run): run is Run => !!run);
-      let fileRuns: Run[] = [];
-      let fileRead = !cloud.history;
-      if (cloud.history) {
-        try { fileRuns = await readHistory<Run>(cloud.history.url); fileRead = true; historyFile.current.key = cloud.history.key; }
-        catch { /* not readable now: never upload over it (the server would refuse anyway); retried at the next save */ }
-      }
-      const merged = mergeRuns(fileRuns, serverRuns, saved.current.runs);
-      setRuns(merged);
-      for (const run of serverRuns) if (typeof run.legacyAt === "number") serverLegacyAt.current.set(run.id, run.legacyAt);
-      if (signedIn) {
-        // Everything goes in the history file. Upload when this device or the database has runs the file lacks.
-        const inFile = new Set(fileRuns.map((run) => run.id));
-        historyFile.current.base = merged;
-        historyFile.current.ready = fileRead;
-        if (fileRead && (serverRuns.length > 0 || merged.some((run) => !inFile.has(run.id)))) markHistoryDirty();
-      } else {
-        // Guests keep their newest runs in the database as a backup; queue only those the server lacks.
-        const onServer = new Set(serverRuns.map((run) => run.id));
-        outbox.addMissing(merged.slice(0, GUEST_SERVER_RUNS).filter((run) => !onServer.has(run.id)).map((run) => ({ runId: run.id, startedAt: run.startedAt, payload: JSON.stringify(run) })));
-      }
-      // Settings changed here and not yet sent beat the cloud copy.
-      if (outbox.pendingSettings() !== undefined) { /* keep this device's settings */ }
-      else if (cloud.settings) {
-        try { const synced = cleanSettings(JSON.parse(cloud.settings)); setSettings(synced); }
-        catch { /* use local defaults */ }
-      } else if (saved.current.settings !== DEFAULTS) outbox.setSettings(JSON.stringify(saved.current.settings));
-      outbox.resume();
-    })();
-  }, [cloud]);
-
-  // A signed-in player's runs changed (a run, a route verdict): the history file needs a new copy.
-  useEffect(() => {
-    if (!signedIn || !historyFile.current.ready || runs === historyFile.current.base) return;
-    historyFile.current.base = runs;
-    markHistoryDirty();
-  }, [runs, signedIn]);
-
-  return { outbox, clearAllRuns, serverLegacyAt, identityLoaded, cloudLoaded: !!cloud };
+  return { outbox, clearAllRuns, serverLegacyAt, identityLoaded, cloudLoaded: !!cloud && !!player };
 }
