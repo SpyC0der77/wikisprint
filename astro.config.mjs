@@ -11,7 +11,7 @@ export default defineConfig({
           server.middlewares.use((request, _response, next) => {
             if (request.headers.accept?.includes("text/html") && request.url) {
               const url = new URL(request.url, "http://localhost");
-              if (/^\/(account|profile|friends|player|settings|about|leaderboards?|pair|run|result|race)(\/|$)/.test(url.pathname)) {
+              if (/^\/(account|profile|friends|notifications|player|settings|about|leaderboards?|pair|run|result|race)(\/|$)/.test(url.pathname)) {
                 request.url = "/" + url.search;
               }
             }

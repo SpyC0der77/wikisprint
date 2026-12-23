@@ -15,6 +15,8 @@ import type * as history from "../history.js";
 import type * as historySchema from "../historySchema.js";
 import type * as http from "../http.js";
 import type * as identity from "../identity.js";
+import type * as notificationSchema from "../notificationSchema.js";
+import type * as notifications from "../notifications.js";
 import type * as raceSchema from "../raceSchema.js";
 import type * as races from "../races.js";
 import type * as social from "../social.js";
@@ -34,6 +36,8 @@ declare const fullApi: ApiFromModules<{
   historySchema: typeof historySchema;
   http: typeof http;
   identity: typeof identity;
+  notificationSchema: typeof notificationSchema;
+  notifications: typeof notifications;
   raceSchema: typeof raceSchema;
   races: typeof races;
   social: typeof social;

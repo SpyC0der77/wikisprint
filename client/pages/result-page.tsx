@@ -85,10 +85,10 @@ export function ResultPage({ id, run, loaded, legacyBroken, decimals, optimalRou
     {finished && <VerificationBadge key={"VerificationBadge-" + run.id} ranking={ranking} legacyBroken={legacyBroken} />}
     <div class="result-actions">
       <button type="button" class="plain-button" disabled={loading} onClick={() => onReplay(run)}>replay</button>
-      <button type="button" class="plain-button" onClick={() => onCopyLink(from, to)}>copy link</button>
+      <button type="button" class="plain-button" onClick={() => onCopyLink(from, to)}>Copy link</button>
       <Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>
       <Link class="plain-button" to={{ page: "run", id: run.id }}>run page</Link>
-      <button type="button" class="plain-button" disabled={raceBusy} onClick={() => onRace(from, to, runRules(run))}>race a friend</button>
+      <button type="button" class="plain-button" disabled={raceBusy} onClick={() => onRace(from, to, runRules(run))}>Race a friend</button>
     </div>
     {run.daily && <p class="daily-line">{run.daily === dayKey() ? "daily pair" : `daily pair · ${run.daily}`}{streak ? ` · ${streak}-day streak` : ""}</p>}
     {optimalRoute && <RouteGraph key={"RouteGraph-" + run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} />}

@@ -47,17 +47,17 @@ export function LeaderboardsPage({ initialRules, date, runs, decimals, onPlayDai
   const monthLabel = new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
   const currentMonth = today.slice(0, 7);
   const dayNav = <nav class="day-nav" aria-label="Choose a day">
-    <Link class="day-step" to={{ page: "leaderboards", date: shift(-1) }} aria-label="previous day" title="previous day">←</Link>
+    <Link class="day-step" to={{ page: "leaderboards", date: shift(-1) }} aria-label="Previous day" title="Previous day">←</Link>
     <span class="day-label">{label}{day !== today && <small>{day}</small>}</span>
-    {day < today ? <Link class="day-step" to={shift(1) === today ? { page: "leaderboards" } : { page: "leaderboards", date: shift(1) }} aria-label="next day" title="next day">→</Link> : <span class="day-step day-step-off" aria-hidden="true">→</span>}
+    {day < today ? <Link class="day-step" to={shift(1) === today ? { page: "leaderboards" } : { page: "leaderboards", date: shift(1) }} aria-label="Next day" title="Next day">→</Link> : <span class="day-step day-step-off" aria-hidden="true">→</span>}
   </nav>;
   const dailyTitle = day === today ? "today's" : `${label}'s`;
   const archive = <Section title="daily archive" aside={<span>● completed</span>}>
     <div class="panel daily-archive">
       <div class="cal-head">
-        <button type="button" class="day-step cal-nav" onClick={() => setMonth((m) => shiftMonth(m, -1))} aria-label="previous month" title="previous month">←</button>
+        <button type="button" class="day-step cal-nav" onClick={() => setMonth((m) => shiftMonth(m, -1))} aria-label="Previous month" title="Previous month">←</button>
         <span class="cal-month">{monthLabel}</span>
-        <button type="button" class="day-step cal-nav" onClick={() => setMonth((m) => shiftMonth(m, 1))} disabled={month >= currentMonth} aria-label="next month" title="next month">→</button>
+        <button type="button" class="day-step cal-nav" onClick={() => setMonth((m) => shiftMonth(m, 1))} disabled={month >= currentMonth} aria-label="Next month" title="Next month">→</button>
       </div>
       <div class="cal-weekdays" aria-hidden="true">{WEEKDAYS.map((name, i) => <span key={i}>{name}</span>)}</div>
       <div class="cal-grid">
@@ -78,7 +78,7 @@ export function LeaderboardsPage({ initialRules, date, runs, decimals, onPlayDai
   const pairCard = daily.status === "done" && daily.pair ? <>
     <Link class="daily-pair-title" to={{ page: "pair", from: daily.pair.from, to: daily.pair.to }}>{pairTitle(daily.pair.from, daily.pair.to)}</Link>
     <span class="daily-pair-sub">{day === today ? "today's daily pair" : `daily pair for ${label} · archive`}</span>
-  </> : <span class="daily-pair-sub">{daily.status === "failed" ? "The daily pair for this day couldn't be loaded." : "loading the daily pair…"}</span>;
+  </> : <span class="daily-pair-sub">{daily.status === "failed" ? "The daily pair for this day couldn't be loaded." : "Loading the daily pair…"}</span>;
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["leaderboards", { page: "leaderboards" }]]} title="leaderboards" meta="One daily pair for everyone, plus a board for every pair anyone has finished. Each mode has its own boards."
       actions={<div class="mode-switch" role="group" aria-label="Leaderboard mode">{LEADERBOARD_MODES.map(([value, name]) => <button type="button" aria-pressed={view === value} onClick={() => setView(value)}>{name}</button>)}</div>} />
@@ -89,7 +89,7 @@ export function LeaderboardsPage({ initialRules, date, runs, decimals, onPlayDai
             {day > today ? <p class="leaderboard-empty">That day hasn't happened yet.</p> : <div class="daily-pair-card daily-pair-card-standalone">{pairCard}</div>}
           </div>
         </Section>
-        {day <= today && RULES.map(([rule, name]) => <Section key={rule} title={`daily · ${name}`} aside={daily.status === "done" && daily.pair ? <button type="button" class="daily-board-play" onClick={() => onPlayDaily(daily.pair!, rule)} aria-label={`play ${dailyTitle} daily in ${name} mode`}>play</button> : undefined}>
+        {day <= today && RULES.map(([rule, name]) => <Section key={rule} title={`daily · ${name}`} aside={daily.status === "done" && daily.pair ? <button type="button" class="daily-board-play" onClick={() => onPlayDaily(daily.pair!, rule)} aria-label={`Play ${dailyTitle} daily in ${name} mode`}>play</button> : undefined}>
           <div class="panel">
             <LeaderboardBody board={dailyBoard(day, rule)} decimals={decimals} />
           </div>
@@ -103,7 +103,7 @@ export function LeaderboardsPage({ initialRules, date, runs, decimals, onPlayDai
             {day > today ? <p class="leaderboard-empty">That day hasn't happened yet.</p> : <>
               <div class="daily-pair-card">
                 {pairCard}
-                {daily.status === "done" && daily.pair && <button type="button" class="settings-action daily-play" onClick={() => onPlayDaily(daily.pair!, rules)}>{day === today ? "play today's daily" : `play ${label}'s daily`}</button>}
+                {daily.status === "done" && daily.pair && <button type="button" class="settings-action daily-play" onClick={() => onPlayDaily(daily.pair!, rules)}>{day === today ? "Play today's daily" : `Play ${label}'s daily`}</button>}
               </div>
               <LeaderboardBody board={dailyBoard(day, rules)} decimals={decimals} />
             </>}

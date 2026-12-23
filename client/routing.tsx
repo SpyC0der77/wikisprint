@@ -2,7 +2,7 @@ import type { ComponentChildren, HTMLAttributes } from "preact";
 import { RACE_CODE_RE, isDateKey } from "../shared/daily";
 import { PROFILE_ID_RE } from "../shared/social";
 
-export type Page = "play" | "settings" | "about" | "profile" | "friends" | "player" | "pair" | "run" | "result" | "leaderboards" | "race" | "missing";
+export type Page = "play" | "settings" | "about" | "profile" | "friends" | "notifications" | "player" | "pair" | "run" | "result" | "leaderboards" | "race" | "missing";
 export type Route = { page: Page; from?: string; to?: string; id?: string; date?: string; code?: string };
 const encodeTitle = (title: string) => encodeURIComponent(title.replace(/ /g, "_"));
 const decodePart = (part: string) => { try { return decodeURIComponent(part); } catch { return ""; } };
@@ -11,7 +11,7 @@ export function routeFromPath(pathname: string): Route {
   if (!head || head === "index.html" || head === "auth") return { page: "play" };
   if (rest.length === 0 && (head === "settings" || head === "about")) return { page: head };
   if (rest.length === 0 && (head === "account" || head === "profile")) return { page: "profile" };
-  if (head === "friends" && rest.length === 0) return { page: "friends" };
+  if ((head === "friends" || head === "notifications") && rest.length === 0) return { page: head };
   if (head === "player" && rest.length === 1 && PROFILE_ID_RE.test(rest[0])) return { page: "player", id: rest[0] };
   if ((head === "leaderboards" || head === "leaderboard") && (rest.length === 0 || (rest.length === 1 && isDateKey(rest[0])))) return { page: "leaderboards", date: rest[0] };
   if (head === "pair" && rest.length === 2) {

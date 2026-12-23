@@ -20,7 +20,7 @@ export function Invitations({ people }: Pick<Social, "people">) {
                 </span>
                 <div class="social-actions">
                   <Link class="button primary" to={{ page: "race", code: invite.code }}>
-                    open lobby
+                    Open lobby
                   </Link>
                   <button
                     class="button"

@@ -52,7 +52,7 @@ export function useSocial(running: boolean) {
     people,
     toast,
     online: people.filter((p) => p.online).length,
-    pending: people.filter((p) => p.state === "incoming" || p.invite).length,
+    pending: people.reduce((count, p) => count + Number(p.state === "incoming") + Number(!!p.invite), 0),
   };
 }
 

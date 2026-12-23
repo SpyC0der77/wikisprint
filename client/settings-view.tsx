@@ -32,7 +32,7 @@ export function SettingsView({ settings, onChange, onReplaceSettings, onClearRun
 
   return <main class="settings-page">
     <h1>settings</h1>
-    <label class="settings-search"><span aria-hidden="true">⌕</span><input type="search" value={filter} placeholder="search settings" aria-label="Search settings" onInput={(e) => setFilter((e.currentTarget as HTMLInputElement).value)}/></label>
+    <label class="settings-search"><span aria-hidden="true">⌕</span><input type="search" value={filter} placeholder="Search settings" aria-label="Search settings" onInput={(e) => setFilter((e.currentTarget as HTMLInputElement).value)}/></label>
     <nav class="settings-nav" aria-label="Setting groups">{SETTING_GROUPS.map((group) => <a href={`#setting-${slug(group.name)}`} onClick={() => setFilter("")}>{group.name}</a>)}<a href="#setting-your-data" onClick={() => setFilter("")}>your data</a></nav>
     {groups.map((group) => <section class="settings-group" id={`setting-${slug(group.name)}`}>
       <h2>{group.name}</h2>
@@ -40,8 +40,8 @@ export function SettingsView({ settings, onChange, onReplaceSettings, onClearRun
     </section>)}
     {(matchesData || groups.length === 0) && <section class="settings-group" id="setting-your-data"><h2>your data</h2>
       <div class="setting-row"><div><h3>import and export</h3><p>Move your settings to another browser, or share them.</p></div><div class="setting-control data-buttons"><button class="settings-action" onClick={() => file.current?.click()}>import</button><button class="settings-action" onClick={exportFile}>export</button><input ref={file} type="file" accept="application/json" hidden onChange={(e) => { void importFile((e.currentTarget as HTMLInputElement).files?.[0]); (e.currentTarget as HTMLInputElement).value = ""; }}/></div></div>
-      <div class="setting-row"><div><h3>reset settings</h3><p>Puts every setting back to its default. Your runs stay.</p></div><div class="setting-control"><button class="settings-action" onClick={() => { if (window.confirm("Reset all settings to their defaults?")) onReplaceSettings(DEFAULTS); }}>reset settings</button></div></div>
-      <div class="setting-row"><div><h3>delete runs</h3><p>Erases your whole run history. There is no undo.</p></div><div class="setting-control"><button class="settings-action destructive" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClearRuns(); }}>delete all runs</button></div></div>
+      <div class="setting-row"><div><h3>reset settings</h3><p>Puts every setting back to its default. Your runs stay.</p></div><div class="setting-control"><button class="settings-action" onClick={() => { if (window.confirm("Reset all settings to their defaults?")) onReplaceSettings(DEFAULTS); }}>Reset settings</button></div></div>
+      <div class="setting-row"><div><h3>delete runs</h3><p>Erases your whole run history. There is no undo.</p></div><div class="setting-control"><button class="settings-action destructive" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClearRuns(); }}>Delete all runs</button></div></div>
     </section>}
     {groups.length === 0 && !matchesData && <p class="settings-empty">No setting matches “{filter}”.</p>}
   </main>;
@@ -50,14 +50,14 @@ export function SettingsView({ settings, onChange, onReplaceSettings, onClearRun
 function ShortcutList({ settings }: { settings: Settings }) {
   const key = settings.newPairKey;
   const rows: [string[], string][] = [
-    [["enter"], "start the pair (on the play page or a pair page), or deal the next one after a run"],
+    [["enter"], "Start the pair (on the play page or a pair page), or deal the next one after a run."],
     ...(key !== "off" ? [
-      [[key], "new random pair; during a run, quit" + (settings.confirmQuit ? ` (press ${key} twice)` : "")],
-      [["shift", key], "replay the same pair, during or after a run"],
+      [[key], "New random pair; during a run, quit" + (settings.confirmQuit ? ` (press ${key} twice).` : ".")],
+      [["shift", key], "Replay the same pair, during or after a run."],
     ] as [string[], string][] : []),
-    [["esc"], key === "esc" ? "also: on a pair page, go back to play" : "after a run, deal the next pair; on a pair page, go back to play"],
-    [["z"], "switch between sprint and zen mode"],
-    [["ctrl", "f"], settings.rules === "classic" ? "find in the article (casual mode only)" : "blocked in your current mode, along with ctrl+g, f3 and the browser's find bar; switch to casual to use it"],
+    [["esc"], key === "esc" ? "Also: on a pair page, go back to play." : "After a run, deal the next pair; on a pair page, go back to play."],
+    [["z"], "Switch between sprint and zen mode."],
+    [["ctrl", "f"], settings.rules === "classic" ? "Find in the article (casual mode only)." : "Blocked in your current mode, along with ctrl+g, f3 and the browser's find bar; switch to casual to use it."],
   ];
   return <dl class="shortcut-list">{rows.map(([keys, what]) => <div><dt>{keys.map((k, i) => <>{i > 0 && <span class="shortcut-plus">+</span>}<kbd>{k}</kbd></>)}</dt><dd>{what}</dd></div>)}</dl>;
 }
@@ -111,7 +111,7 @@ function BannedField({ settings, onChange }: { settings: Settings; onChange: Pro
     setDraft("");
   };
   return <div><div class="article-setting">
-    <ArticleSearch label="Ban an article" value={draft} placeholder="article to ban" onInput={setDraft} onPick={add} onEnter={() => add()}/>
+    <ArticleSearch label="Ban an article" value={draft} placeholder="Article to ban" onInput={setDraft} onPick={add} onEnter={() => add()}/>
     <button class="settings-action" onClick={() => add()}>ban</button>
   </div>{settings.banned.length > 0 && <ul class="banned-list">{settings.banned.map((title) => <li><button class="settings-action" aria-label={`Remove ${title}`} onClick={() => onChange("banned", settings.banned.filter((item) => item !== title))}>{title} ×</button></li>)}</ul>}</div>;
 }

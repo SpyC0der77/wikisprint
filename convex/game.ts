@@ -1,3 +1,4 @@
+import { notify } from "./notifications";
 import { v } from "convex/values";
 import { action, query, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -184,6 +185,7 @@ export const record = internalMutation({
     }
     const status = posted ? "ranked" as const : "verified" as const;
     await ctx.db.patch(history._id, { status });
+    if (history.status === "pending") await notify(ctx, args.userId, "run_verified", "A pending run was verified.", "/run/" + encodeURIComponent(args.runId));
     return { ranked: true, provisional: false, daily: args.daily, boards: args.boards, places, status };
   },
 });
@@ -194,7 +196,10 @@ export const markUnranked = internalMutation({
       .query("runs")
       .withIndex("by_owner_run", (q) => q.eq("ownerId", args.userId).eq("runId", args.runId))
       .first();
-    if (row && row.payload === args.payload) await ctx.db.patch(row._id, { status: "unranked" });
+    if (row && row.payload === args.payload && row.status === "pending") {
+      await ctx.db.patch(row._id, { status: "unranked" });
+      await notify(ctx, args.userId, "run_unranked", "A pending run could not be verified and is now unranked.", "/run/" + encodeURIComponent(args.runId));
+    }
   },
 });
 export const pendingRun = internalQuery({

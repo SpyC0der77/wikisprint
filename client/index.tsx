@@ -27,6 +27,7 @@ import { RunPage } from "./pages/run-page";
 import { ResultPage } from "./pages/result-page";
 import { LeaderboardsPage } from "./pages/leaderboards-page";
 import { AboutPage } from "./pages/about-page";
+import { NotificationsPage } from "./social/notifications-page";
 import { FriendsPage } from "./social/friends-page";
 import { PlayerPage } from "./social/player-page";
 import { useSocial } from "./social/presence";
@@ -253,7 +254,7 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       const find = (mod && (key === "f" || key === "g")) || key === "f3" || (!typing && !mod && !event.altKey && (key === "/" || key === "'"));
       if (!find) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      setNotice(`find in page is off in ${rulesLabel(activeRules)} mode.`);
+      setNotice(`Find in page is off in ${rulesLabel(activeRules)} mode.`);
     };
     check();
     const poll = window.setInterval(check, 150);
@@ -299,10 +300,11 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       }
       if (page !== "play" && phase !== "running") return;
       if (event.key.toLowerCase() === "z" && !typing && phase !== "running") { setModeOverride((current) => (current ?? settings.defaultMode) === "zen" ? "sprint" : "zen"); return; }
-      if (settings.newPairKey !== "off" && event.key.toLowerCase() === settings.newPairKey && !typing) {
+      const pairKey = settings.newPairKey === "esc" ? "Escape" : settings.newPairKey === "tab" ? "Tab" : null;
+      if (event.key === pairKey && !typing) {
         event.preventDefault();
         const action = event.shiftKey ? "replay" : "new";
-        if (phase === "running" && settings.confirmQuit && Date.now() - quitKeyAt.current > 1200) { quitKeyAt.current = Date.now(); pendingKeyAction.current = action; setNotice(`press ${event.shiftKey ? "shift + " : ""}${settings.newPairKey} again to ${action === "replay" ? "replay" : "quit"}`); return; }
+        if (phase === "running" && settings.confirmQuit && Date.now() - quitKeyAt.current > 1200) { quitKeyAt.current = Date.now(); pendingKeyAction.current = action; setNotice(`Press ${event.shiftKey ? "shift + " : ""}${settings.newPairKey} again to ${action === "replay" ? "replay" : "quit"}`); return; }
         if (phase === "running") { const wasRace = !!racing.current; const replay = !wasRace && (event.shiftKey || pendingKeyAction.current === "replay"); pendingKeyAction.current = "new"; end("quit", undefined, undefined, false); if (wasRace) return; if (replay) window.setTimeout(() => void start(), 0); else if (mode === "zen") window.setTimeout(() => void deal(), 30); }
         else if (phase === "done" && event.shiftKey) void start();
         else void deal();
@@ -545,6 +547,7 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
   const dailyRank = freshPlace && (!boardMine || freshPlace.rank < boardMine.rank) ? freshPlace : boardMine;
   const stats = useMemo(() => computeStats(runs), [runs]);
   const resultRun = page === "result" && route.id ? runs.find((run) => run.id === route.id) ?? (result?.id === route.id ? result : null) : null;
+  const unreadNotifications = useQuery(api.notifications.unread, {});
   const zen = page === "play" && mode === "zen" && phase !== "running";
   return <div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
     <style>{raceStyles + socialStyles}</style>
@@ -553,14 +556,25 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       <nav aria-label="Main navigation">
         <Link class="nav-button" to={{ page: "play" }} aria-current={page === "play" ? "page" : undefined}>play</Link>
         <Link class="nav-button" to={{ page: "leaderboards" }} aria-current={page === "leaderboards" ? "page" : undefined}>leaderboards</Link>
-        <Link class="nav-button" to={{ page: "friends" }} aria-current={page === "friends" ? "page" : undefined}>friends{social.online > 0 && <span class="online"> ● {social.online}</span>}{social.pending > 0 && <span class="chip">{social.pending}</span>}</Link>
+        <Link class="nav-button friends-nav" to={{ page: "friends" }} aria-current={page === "friends" ? "page" : undefined}>friends{social.online > 0 && <span class="online"> ● {social.online}</span>}</Link>
         <Link class="nav-button" to={{ page: "settings" }} aria-current={page === "settings" ? "page" : undefined}>settings</Link>
         <Link class="nav-button" to={{ page: "about" }} aria-current={page === "about" ? "page" : undefined}>about</Link>
       <button class="nav-button zen-toggle" aria-pressed={mode === "zen"} onClick={() => setModeOverride(mode === "zen" ? "sprint" : "zen")}>zen mode</button>
       </nav>
+      <div class="account-controls">
+        <Link class="nav-button notification-link" to={{ page: "notifications" }} aria-current={page === "notifications" ? "page" : undefined}
+          aria-label={unreadNotifications ? "Notifications, unread items" : "Notifications, no unread items"}
+          title={unreadNotifications ? "Unread notifications" : "Notifications"}>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9M10 20h4" />
+          </svg>
+          {unreadNotifications && <span class="notification-dot" aria-hidden="true" />}
+        </Link>
       <Link class="nav-button account-link" to={{ page: "profile" }} aria-current={page === "profile" ? "page" : undefined}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</Link>
+      </div>
     </header>}
     {social.toast && <Link class="toast" to={{ page: "friends" }}><span role="status">{social.toast}</span></Link>}
+    {page === "notifications" && phase !== "running" && <NotificationsPage signedIn={auth.isSignedIn} data={social} />}
     {page === "friends" && phase !== "running" && <FriendsPage signedIn={auth.isSignedIn} name={auth.displayName ?? ""} data={social} busy={raceBusy} invite={(key) => void newRace(pair.from, pair.to, settings.rules, key)} />}
     {page === "player" && phase !== "running" && <PlayerPage key={route.id} playerKey={route.id ?? ""} signedIn={auth.isSignedIn} decimals={settings.timerDecimals} />}
     {notice && <div key="notice" class={`toast${noticeLeaving ? " toast-leaving" : ""}`} role="status" aria-live="polite"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg><span>{notice}</span></div>}
@@ -578,9 +592,9 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">{dailyPair.date === dayKey() ? "daily pair" : `daily pair · ${dailyPair.date}`}{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyRank ? ` · ranked #${dailyRank.rank} of ${dailyRank.total}` : ""}</p>}
       <section class="pair-picker" aria-label="Choose articles">
         {!zen && <div class="play-mode-bar"><ModeSwitch value={settings.rules} onChange={(rules) => update("rules", rules)} /></div>}
-        <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><ArticleSearch label="Start article" placeholder="start article" value={pair.from} onInput={(value) => setPair((p) => ({ ...p, from: value }))} onPick={(title) => setPair((p) => ({ ...p, from: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.from : ""}</p></div></div>
-        <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><ArticleSearch inputClass="target-input" label="Target article" placeholder="target article" value={pair.to} onInput={(value) => setPair((p) => ({ ...p, to: value }))} onPick={(title) => setPair((p) => ({ ...p, to: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.to : ""}</p></div></div>
-        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>copy link</button><button role="menuitem" disabled={!pair.from || !pair.to || raceBusy} onClick={() => { setPairMenuOpen(false); void newRace(pair.from, pair.to); }}>race a friend</button></div>}</div></div>
+        <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><ArticleSearch label="Start article" placeholder="Start article" value={pair.from} onInput={(value) => setPair((p) => ({ ...p, from: value }))} onPick={(title) => setPair((p) => ({ ...p, from: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.from : ""}</p></div></div>
+        <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><ArticleSearch inputClass="target-input" label="Target article" placeholder="Target article" value={pair.to} onInput={(value) => setPair((p) => ({ ...p, to: value }))} onPick={(title) => setPair((p) => ({ ...p, to: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.to : ""}</p></div></div>
+        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>Copy link</button><button role="menuitem" disabled={!pair.from || !pair.to || raceBusy} onClick={() => { setPairMenuOpen(false); void newRace(pair.from, pair.to); }}>Race a friend</button></div>}</div></div>
       </section>
       {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
     </main> : null}
@@ -595,7 +609,7 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       onCopyLink={() => void copyText(new URL(pathFor({ page: "race", code: raceKey }), location.origin).href, "Race link copied.")}
       onPlayAgain={raceData ? () => void newRace(raceData.from, raceData.to, raceData.rules as Rules) : undefined} />}
     {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} onPlayDaily={playDaily} />}
-    {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
+    {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>Back to play</Link></p></main>}
     {page === "about" && phase !== "running" && <AboutPage />}
     {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={clearAllRuns} />}
     {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}

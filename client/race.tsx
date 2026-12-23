@@ -66,17 +66,17 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
           <span>{racer.name}{racer.me ? " (you)" : ""}</span>{racer.host && <span class="chip">host</span>}
         </li>)}</ul>
         <div class="race-actions">
-          {!race.joined && <button class="button primary" disabled={busy} onClick={onJoin}>join race</button>}
-          {race.joined && race.isHost && <button class="button primary" disabled={busy} onClick={onStart}>start race</button>}
-          {race.joined && !race.isHost && <span class="race-wait">waiting for the host to start…</span>}
-          <button class="plain-button" onClick={onCopyLink}>copy invite link</button>
-          {race.joined && <button class="plain-button" disabled={busy} onClick={onLeave}>{race.isHost ? "cancel race" : "leave"}</button>}
+          {!race.joined && <button class="button primary" disabled={busy} onClick={onJoin}>Join race</button>}
+          {race.joined && race.isHost && <button class="button primary" disabled={busy} onClick={onStart}>Start race</button>}
+          {race.joined && !race.isHost && <span class="race-wait">Waiting for the host to start…</span>}
+          <button class="plain-button" onClick={onCopyLink}>Copy invite link</button>
+          {race.joined && <button class="plain-button" disabled={busy} onClick={onLeave}>{race.isHost ? "Cancel race" : "leave"}</button>}
         </div>
       </div>
     </section>}
     {counting_down && <div class="race-countdown" role="timer" aria-live="polite">
       <span class="race-count">{Math.max(1, Math.ceil((race.startsAt! - now) / 1000))}</span>
-      <span class="race-ready">{race.joined ? "get ready" : "starting"}</span>
+      <span class="race-ready">{race.joined ? "Get ready" : "starting"}</span>
     </div>}
     {started && <section class="section">
       <div class="section-head"><h2>standings</h2>{!race.joined && <span class="section-aside" role="status">This race already started. You're watching live — spectating is read-only.</span>}</div>
@@ -88,8 +88,8 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
           <span class="race-clicks">{plural(racer.clicks, "click")}</span>
         </li>)}</ol>
         <div class="race-actions">
-          {done && race.joined && onPlayAgain && <button class="button primary" disabled={busy} onClick={onPlayAgain}>new race, same pair</button>}
-          <button class="plain-button" onClick={onCopyLink}>copy race link</button>
+          {done && race.joined && onPlayAgain && <button class="button primary" disabled={busy} onClick={onPlayAgain}>New race, same pair</button>}
+          <button class="plain-button" onClick={onCopyLink}>Copy race link</button>
         </div>
       </div>
     </section>}

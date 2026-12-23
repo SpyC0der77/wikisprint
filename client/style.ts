@@ -49,7 +49,10 @@ button { cursor: pointer; }
 .topbar nav { flex: 1; display: flex; align-items: center; gap: 4px; }
 .nav-button, .footer button, .footer a { display: inline-flex; align-items: center; min-height: 40px; padding: 7px 10px; border: 0; background: transparent; color: var(--sub); text-decoration: none; }
 .nav-button:hover, .footer :is(button, a):hover, .nav-button[aria-current="page"], .zen-toggle[aria-pressed="true"] { color: var(--text); }
-.account-link { margin-left: auto; }
+.account-controls { margin-left: auto; display: flex; align-items: center; gap: 2px; min-width: 0; }
+.notification-link { position: relative; padding: 7px; }
+.notification-dot { position: absolute; top: 8px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--main); box-shadow: 0 0 0 2px var(--bg); }
+.account-link { min-width: 0; }
 .play-area { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 30px 0 22px; }
 .pair-picker { display: flex; flex-direction: column; gap: 25px; width: min(100%, 850px); margin: auto; }
 .pair-end { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: baseline; gap: 14px; }

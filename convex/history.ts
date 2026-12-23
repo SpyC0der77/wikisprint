@@ -1,3 +1,4 @@
+import { notify } from "./notifications";
 import { v } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { requirePlayer } from "./identity";
@@ -44,6 +45,8 @@ export const finishUpgrade = mutation({
       if (existing) await ctx.db.delete(row._id);
       else await ctx.db.patch(row._id, { ownerId: player.userId });
     }
+    for (const notification of await ctx.db.query("notifications").withIndex("by_owner", q => q.eq("ownerId", ticket.ownerId)).collect())
+      await ctx.db.patch(notification._id, { ownerId: player.userId });
     const scores = await ctx.db
       .query("scores")
       .withIndex("by_owner", (q) => q.eq("ownerId", ticket.ownerId))
@@ -116,6 +119,7 @@ export const verdict = mutation({
       .first();
     if (!row || (row.legacyAt ?? 0) >= at) return;
     await ctx.db.patch(row._id, { legacy: broken, legacyAt: at });
+    if (broken && !row.legacy) await notify(ctx, userId, "run_legacy", "A run became legacy because its route no longer verifies.", "/run/" + encodeURIComponent(runId));
     if (broken) {
       const scores = await ctx.db
         .query("scores")

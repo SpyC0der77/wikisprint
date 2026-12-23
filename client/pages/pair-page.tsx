@@ -43,7 +43,7 @@ export function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rule
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["pair", { page: "pair", from: F, to: T }]]} title={pairTitle(F, T)}
       meta={isDaily ? <span class="chip">today's daily pair</span> : undefined}
-      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>copy link</button><button class="plain-button" disabled={!ends} onClick={() => onRace(F, T)}>race a friend</button><ModeSwitch value={rules} onChange={onRules} /></>} />
+      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>Copy link</button><button class="plain-button" disabled={!ends} onClick={() => onRace(F, T)}>Race a friend</button><ModeSwitch value={rules} onChange={onRules} /></>} />
     {error ? <div class="panel"><p class="pair-error">{error}</p></div> : <div class="dash-grid">
       <div class="dash-col">
         {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date, rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} />}
@@ -82,10 +82,10 @@ export function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rule
             {route.status === "done" && route.paths[0] ? <>
               <p class="route-count"><strong>{plural(route.paths[0].length - 1, "click")}</strong><span>{plural(route.paths.length, "route")} this short</span></p>
               <ol class="step-list step-list-compact">{route.paths[0].map((title, i) => <li class={i === route.paths[0].length - 1 ? "step-end" : i === 0 ? "step-start" : ""}><span class="step-n">{i === 0 ? "start" : i}</span><span class="step-title">{title}</span></li>)}</ol>
-              <a class="panel-link" href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(F)}&target=${encodeURIComponent(T)}`} target="_blank" rel="noreferrer">see every route on Six Degrees of Wikipedia</a>
+              <a class="panel-link" href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(F)}&target=${encodeURIComponent(T)}`} target="_blank" rel="noreferrer">See every route on Six Degrees of Wikipedia</a>
             </> : route.status === "done" ? <p class="leaderboard-empty">No route found.</p> : <>
               <p class="leaderboard-empty">{route.status === "failed" ? "Six Degrees of Wikipedia didn't answer." : "Look up the fewest clicks this pair can be done in. Spoilers."}</p>
-              <button class="settings-action" disabled={route.status === "loading" || !ends} onClick={() => void findRoute()}>{route.status === "loading" ? "finding…" : route.status === "failed" ? "try again" : "find the shortest route"}</button>
+              <button class="settings-action" disabled={route.status === "loading" || !ends} onClick={() => void findRoute()}>{route.status === "loading" ? "Finding…" : route.status === "failed" ? "Try again" : "Find the shortest route"}</button>
             </>}
           </div>
         </Section>

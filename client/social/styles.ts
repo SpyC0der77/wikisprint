@@ -53,12 +53,29 @@ export const socialStyles = `
 @media (prefers-reduced-motion: reduce) {
   .profile-links a, .social-handle { transition: none; }
 }
+.guest-warning { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 22px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--main) 35%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--main) 8%, transparent); font-size: 14px; line-height: 1.5; }
+.guest-warning svg { flex: none; margin-top: 2px; color: var(--main); }
+.guest-warning p { margin: 0; }
+.guest-warning strong { color: var(--main); font-weight: 600; }
+.guest-warning button, .guest-warning a { padding: 0; border: 0; background: none; color: var(--main); font: inherit; text-decoration: underline; text-underline-offset: .18em; }
+.notification-history { list-style: none; margin: 0; padding: 0; }
+.notification-history li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 0; border-bottom: 1px solid color-mix(in srgb, var(--sub) 25%, transparent); }
+.notification-history li > div { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 5px 12px; align-items: baseline; }
+.notification-history a { color: var(--text); text-decoration: none; }
+.notification-history a:hover { color: var(--main); }
+.notification-history time { grid-column: 2; color: var(--sub); font-size: 13px; }
+.notification-history-dot { width: 7px; height: 7px; border-radius: 50%; background: transparent; }
+.notification-history .unread .notification-history-dot { background: var(--main); }
+.notification-history .unread a { font-weight: 600; }
+.notification-history button { white-space: nowrap; }
 .social-list { list-style: none; padding: 0; margin: 0; }
 .social-list li, .social-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .social-list li { justify-content: space-between; padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--sub) 25%, transparent); }
 .social-list a:not(.button), .lb-name a { color: var(--main); text-underline-offset: 3px; }
 .social-note, .social-list small { color: var(--sub); font-size: .85em; }
 .social-error { color: var(--error); }
+.friends-nav { gap: 7px; }
+.friends-nav .online { display: inline-flex; align-items: center; gap: 3px; font-size: .85em; }
 .online, .social-list .online { color: color-mix(in srgb, #36b578 70%, var(--text)); white-space: nowrap; }
 a.toast { pointer-events: auto; text-decoration: none; }
 `;

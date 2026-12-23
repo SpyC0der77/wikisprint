@@ -1,8 +1,9 @@
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import { api, useMutation, useQuery } from "./api";
 
-export function SignInWithGoogle({ class: className }: { class: string }) {
+export function SignInWithGoogle({ class: className, children }: { class?: string; children?: ComponentChildren }) {
   const { signIn } = useAuthActions();
   const player = useQuery(api.identity.current);
   const beginUpgrade = useMutation(api.history.beginUpgrade);
@@ -24,7 +25,7 @@ export function SignInWithGoogle({ class: className }: { class: string }) {
         }
       }}
     >
-      {failed ? "retry Google sign-in" : "sign in with Google"}
+      {failed ? "Retry Google sign-in" : (children ?? "Sign in with Google")}
     </button>
   );
 }

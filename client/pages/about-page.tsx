@@ -40,14 +40,14 @@ export function AboutPage() {
     </Section>
     <Section title="races">
       <div class="panel about-copy">
-        <p>"race a friend" creates a room link for up to 8 players on the same pair and mode. Everyone joins the lobby; the host starts a 5-second countdown, and every racer's clock starts from the same server time, so arriving late does not give you a shorter run.</p>
+        <p>"Race a friend" creates a room link for up to 8 players on the same pair and mode. Everyone joins the lobby; the host starts a 5-second countdown, and every racer's clock starts from the same server time, so arriving late does not give you a shorter run.</p>
         <p>Standings update as racers change articles or finish. A race finish is checked against Wikipedia. A route that cannot be confirmed is marked <strong>unverified</strong>.</p>
         <p>Opening a race link after it has started puts you in <strong>read-only spectator mode</strong>: you see the live standings and results without joining the race or sending any writes. Race rooms are cleared after a day.</p>
       </div>
     </Section>
     <Section title="sharing">
       <div class="panel about-copy">
-        <p>After a run, use <strong>copy result</strong> on the result card to copy a summary like "Paris → Banana · 4 clicks · 23.4s" together with a challenge link to the same pair. The same button is on every run in your history. You can also copy a pair link or a race invite link to send to a friend.</p>
+        <p>After a run, use <strong>Copy result</strong> on the result card to copy a summary like "Paris → Banana · 4 clicks · 23.4s" together with a challenge link to the same pair. The same button is on every run in your history. You can also copy a pair link or a race invite link to send to a friend.</p>
       </div>
     </Section>
     <Section title="links">

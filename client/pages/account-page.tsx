@@ -12,7 +12,7 @@ export function AccountPage({ rules, signedIn, name, stats, runs, legacyRuns, de
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["account", { page: "profile" }]]} title={signedIn ? (name || "your account") : "your account"}
       meta={signedIn ? "Your runs and settings sync across devices." : "Playing as a guest in this browser. Sign in to keep your history and sync across devices."}
-      actions={signedIn ? <button class="button" onClick={() => void signOut()}>sign out</button> : <SignInWithGoogle class="button primary" />} />
+      actions={signedIn ? <button class="button" onClick={() => void signOut()}>Sign out</button> : <SignInWithGoogle class="button primary" />} />
     <Section title="overview" aside={<span>sprint {stats.sprint.total} runs · {stats.sprint.percent}% reached · zen {stats.zen.total} runs · {stats.zen.percent}% reached</span>}>
       <dl class="panel stat-grid stat-grid-4">
         <div class="stat-hero"><dt>best time</dt><dd>{time(stats.bestTime)}{stats.bestTimeId && legacyRuns.has(stats.bestTimeId) ? <small> legacy</small> : null}</dd></div>
@@ -31,11 +31,11 @@ export function AccountPage({ rules, signedIn, name, stats, runs, legacyRuns, de
           <div class="panel">
             {runs.length === 0 ? <p class="leaderboard-empty">No runs yet. <Link to={{ page: "play" }}>Play one</Link>.</p> : <>
               {runs.slice(0, shown).map((run) => <RunRow run={run} decimals={decimals} label={`${run.from} → ${run.to}${runRules(run) !== "classic" ? ` · ${rulesLabel(runRules(run))}` : ""}`} badge={run.outcome === "finished" && stats.bestByPair.get(`${runRules(run)}:${run.from}→${run.to}`) === run.timeMs ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}
-              {runs.length > shown && <button class="plain-button panel-more" onClick={() => setShown((n) => n + 30)}>show {Math.min(30, runs.length - shown)} more</button>}
+              {runs.length > shown && <button class="plain-button panel-more" onClick={() => setShown((n) => n + 30)}>Show {Math.min(30, runs.length - shown)} more</button>}
             </>}
           </div>
         </Section>
-        {runs.length > 0 && <button class="plain-button danger" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClear(); }}>clear run history</button>}
+        {runs.length > 0 && <button class="plain-button danger" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClear(); }}>Clear run history</button>}
       </div>
       <div class="dash-col">
         <Leaderboard panel board={dailyBoard(dayKey(), rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} aside={<Link to={{ page: "leaderboards" }}>all leaderboards</Link>} />

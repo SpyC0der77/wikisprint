@@ -17,7 +17,7 @@ export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onR
   return <main class="content-page dash">
     <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "run", id: run.id }]]} title={pairTitle(from, to)}
       meta={<>{new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {run.mode} · {rulesLabel(runRules(run))}{run.daily && <span class="chip">daily {run.daily}</span>}{legacyBroken && <span class="chip chip-warn">route no longer exists</span>}</>}
-      actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><button class="plain-button" onClick={() => onCopyResult(run)}>copy result</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
+      actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><button class="plain-button" onClick={() => onCopyResult(run)}>Copy result</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
     <dl class="panel stat-grid stat-strip">
       <div class="stat-hero"><dt>{finished ? "time" : "result"}</dt><dd>{finished ? `${formatTime(run.timeMs, decimals)}s` : run.outcome}</dd></div>
       <div><dt>clicks</dt><dd>{clicks}</dd></div>
@@ -101,7 +101,7 @@ export function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run
     return () => { active = false; };
   }, [selected]);
 
-  if (status === "idle" || status === "loading" || status === "failed") return <div class="route-lookup"><button class="plain-button" disabled={status === "loading"} onClick={() => void lookup()}>{status === "loading" ? "finding shortest routes…" : status === "failed" ? "try again" : "compare with the shortest route"}</button>{status === "failed" && <span>Six Degrees of Wikipedia didn’t answer.</span>}</div>;
+  if (status === "idle" || status === "loading" || status === "failed") return <div class="route-lookup"><button class="plain-button" disabled={status === "loading"} onClick={() => void lookup()}>{status === "loading" ? "Finding shortest routes…" : status === "failed" ? "Try again" : "Compare with the shortest route"}</button>{status === "failed" && <span>Six Degrees of Wikipedia didn’t answer.</span>}</div>;
 
   const cols = Math.max(yourTitles.length, optimal?.length ?? 0, 1);
   const xFor = (index: number) => ((index + 0.5) / cols) * 1000;
@@ -133,15 +133,15 @@ export function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run
         {(optimal ?? []).map((title, i) => <span key={`on-${i}`} class={`route-node${shared.has(title) ? " shared" : ""}`} style={{ left: `${((i + 0.5) / cols) * 100}%`, top: `${yOpt}px` }} title={title}>{title}</span>)}
       </div>
     </div>
-    <div class="route-legend"><span><i class="sw-yours" />your route</span><span><i class="sw-optimal" />optimal route</span>{shortcuts.length > 0 && <span><i class="sw-shortcut" />shortcut you missed</span>}<span>click any line to see its link</span></div>
+    <div class="route-legend"><span><i class="sw-yours" />your route</span><span><i class="sw-optimal" />optimal route</span>{shortcuts.length > 0 && <span><i class="sw-shortcut" />shortcut you missed</span>}<span>Click any line to see its link.</span></div>
     {selected ? <div class="route-inspector">
       <div class="route-inspector-head"><span>{selected.from} → {selected.to}{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${selected.saves}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}{linkMissing ? " · link no longer on this page" : ""}</span><button class="plain-button" onClick={() => setSelected(null)}>close</button></div>
       <div class="route-inspector-body" ref={inspectorScrollRef} onClickCapture={(event) => event.preventDefault()}>
-        {inspectorState === "loading" && <p class="route-inspector-loading">opening {selected.from}…</p>}
+        {inspectorState === "loading" && <p class="route-inspector-loading">Opening {selected.from}…</p>}
         {inspectorState === "failed" && <p class="route-inspector-loading">Couldn’t open {selected.from}.</p>}
         <div class="wiki-page route-inspector-page"><div class="wiki-body" ref={inspectorBodyRef} /></div>
       </div>
     </div> : null}
-    <p class="route-foot">{optimalTotal.toLocaleString()} {optimalTotal === 1 ? "shortest route" : "shortest routes"} known · <a href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(yourTitles[0])}&target=${encodeURIComponent(yourTitles[yourTitles.length - 1])}`} target="_blank" rel="noreferrer">see them all on Six Degrees of Wikipedia</a></p>
+    <p class="route-foot">{optimalTotal.toLocaleString()} {optimalTotal === 1 ? "shortest route" : "shortest routes"} known · <a href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(yourTitles[0])}&target=${encodeURIComponent(yourTitles[yourTitles.length - 1])}`} target="_blank" rel="noreferrer">See them all on Six Degrees of Wikipedia</a></p>
   </section>;
 }

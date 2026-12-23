@@ -53,13 +53,13 @@ export function PlayerPage({
     );
   const friendButton = profile.own ? (
     <Link class="button" to={{ page: "friends" }}>
-      edit profile
+      Edit profile
     </Link>
   ) : profile.canRequest ? (
     <FriendActions playerKey={profile.key} state={profile.state} actions={actions} />
   ) : signedIn ? (
     <Link class="button primary" to={{ page: "friends" }}>
-      create a profile to add friends
+      Create a profile to add friends
     </Link>
   ) : (
     <SignInWithGoogle class="button primary" />
@@ -75,9 +75,9 @@ export function PlayerPage({
   }
   const stateText =
     profile.state === "incoming"
-      ? "sent you a friend request"
+      ? "Sent you a friend request."
       : profile.state === "outgoing"
-        ? "friend request sent"
+        ? "Friend request sent."
         : profile.state === "friends"
           ? "friends"
           : "";
@@ -91,7 +91,7 @@ export function PlayerPage({
           <>
             {friendButton}
             <button class="plain-button" type="button" onClick={() => void copyProfile()}>
-              copy profile link
+              Copy profile link
             </button>
           </>
         }

@@ -21,8 +21,8 @@ export function ResultCard({ run, decimals, onCopy }: { run: Run; decimals: numb
       {!finished && <><span aria-hidden="true">·</span><span>{formatTime(run.timeMs, decimals)}s</span></>}
     </p>
     <div class="result-card-foot">
-      <span class="result-card-hint">copy the summary and challenge link</span>
-      <button type="button" class="plain-button result-card-copy" onClick={onCopy}>copy result</button>
+      <span class="result-card-hint">Copy the summary and challenge link.</span>
+      <button type="button" class="plain-button result-card-copy" onClick={onCopy}>Copy result</button>
     </div>
   </section>;
 }

@@ -66,7 +66,7 @@ export function ProfileEditor({
         </div>
       </details>
       <button type="submit" class="button primary" disabled={busy}>
-        {profile ? "save profile" : "publish profile"}
+        {profile ? "Save profile" : "Publish profile"}
       </button>
       {message && <p role="status">{message}</p>}
     </form>

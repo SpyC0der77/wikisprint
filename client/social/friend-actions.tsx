@@ -47,15 +47,15 @@ export function FriendActions({
   );
   return (
     <div class="social-actions">
-      {state === "none" && button("request", "add friend", true)}
+      {state === "none" && button("request", "Add friend", true)}
       {state === "incoming" && (
         <>
           {button("accept", "accept", true)}
           {button("decline", "decline")}
         </>
       )}
-      {state === "outgoing" && button("cancel", "cancel request")}
-      {state === "friends" && button("remove", "remove friend")}
+      {state === "outgoing" && button("cancel", "Cancel request")}
+      {state === "friends" && button("remove", "Remove friend")}
     </div>
   );
 }

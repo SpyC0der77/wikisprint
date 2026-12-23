@@ -31,7 +31,7 @@ function FriendsHome({ name, data, invite, busy }: Props) {
       <PlayerSearch />
       <Section title="your profile" aside={<PlayerLink player={data.profile} />}>
         <details>
-          <summary>edit profile</summary>
+          <summary>Edit profile</summary>
           <ProfileEditor profile={data.profile} defaultName={name} />
         </details>
       </Section>
@@ -61,7 +61,7 @@ function FriendsHome({ name, data, invite, busy }: Props) {
                     <div class="social-actions">
                       {state === "friends" && (
                         <button class="button primary" disabled={busy} onClick={() => invite(person.key)}>
-                          invite to race
+                          Invite to race
                         </button>
                       )}
                       <FriendActions playerKey={person.key} state={state} actions={actions} />
