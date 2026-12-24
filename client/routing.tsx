@@ -40,7 +40,7 @@ export function pathFor(route: Route) {
 export const pairUrl = (from: string, to: string) => new URL(pathFor({ page: "pair", from, to }), location.origin).href;
 export let navigate: (route: Route) => void = () => {};
 export function setNavigate(fn: (route: Route) => void) { navigate = fn; }
-export function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildren; class?: string; role?: "menuitem"; title?: string; "aria-label"?: string; "aria-current"?: HTMLAttributes<HTMLAnchorElement>["aria-current"] }) {
+export function Link({ to, children, ...rest }: { to: Route; children?: ComponentChildren; class?: string; role?: "menuitem"; title?: string; "aria-label"?: string; "aria-current"?: HTMLAttributes<HTMLAnchorElement>["aria-current"]; onPointerEnter?: HTMLAttributes<HTMLAnchorElement>["onPointerEnter"]; onFocus?: HTMLAttributes<HTMLAnchorElement>["onFocus"] }) {
   return <a {...rest} href={pathFor(to)} onClick={(event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();

@@ -19,7 +19,7 @@ export function SignInWithGoogle({ class: className, children }: { class?: strin
             sessionStorage.setItem("wikisprint.transfer", token);
             sessionStorage.setItem("wikisprint.upgrade", player.userId);
           }
-          await signIn("google", { redirectTo: location.pathname + location.search });
+          await signIn("google", { redirectTo: location.origin + location.pathname + location.search });
         } catch {
           setFailed(true);
         }

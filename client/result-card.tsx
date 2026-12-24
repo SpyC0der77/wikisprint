@@ -1,4 +1,5 @@
 import { formatTime, outcomeLabel, plural, runEnds, rulesLabel, runRules, type Run } from "./model";
+import { ArrowRightIcon } from "./ui";
 
 /** The result shown after a run: summary, mode/daily tags, and copy action. */
 export function ResultCard({ run, decimals, onCopy }: { run: Run; decimals: number; onCopy: () => void }) {
@@ -13,7 +14,7 @@ export function ResultCard({ run, decimals, onCopy }: { run: Run; decimals: numb
         <span class="chip">{rulesLabel(runRules(run))}</span>
       </div>
     </div>
-    <p class="result-card-route"><strong>{from}</strong><span class="result-card-arrow" aria-hidden="true"> → </span><em>{to}</em></p>
+    <p class="result-card-route"><strong>{from}</strong><ArrowRightIcon class="result-card-arrow" /><em>{to}</em></p>
     <p class="result-card-stats">
       <strong>{plural(clicks, "click")}</strong>
       <span aria-hidden="true">·</span>

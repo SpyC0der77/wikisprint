@@ -5,7 +5,7 @@ import { SignInWithGoogle } from "../auth";
 import { api, useQuery } from "../api";
 import { formatTime, plural, rulesLabel, type Rules } from "../model";
 import { Link, pathFor } from "../routing";
-import { PageHead, Section } from "../ui";
+import { PageHead, Section, PairText } from "../ui";
 import { PlayerLink, FriendActions, useFriendAction } from "./friend-actions";
 
 function ScoreLink({ board }: { board: string }) {
@@ -16,7 +16,7 @@ function ScoreLink({ board }: { board: string }) {
   if (kind === "daily")
     return (
       <span>
-        <Link to={{ page: "leaderboards", date: value }}>daily {value}</Link> <small>{rules}</small>
+        <Link to={{ page: "leaderboards", date: value }}>Daily {value}</Link> <small>{rules}</small>
       </span>
     );
   const [from, to] = value.split("|");
@@ -24,7 +24,7 @@ function ScoreLink({ board }: { board: string }) {
   return (
     <span>
       <Link to={{ page: "pair", from, to }}>
-        {from} → {to}
+        <PairText from={from} to={to} />
       </Link>{" "}
       <small>{rules}</small>
     </span>

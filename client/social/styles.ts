@@ -60,6 +60,8 @@ export const socialStyles = `
 .guest-warning button, .guest-warning a { padding: 0; border: 0; background: none; color: var(--main); font: inherit; text-decoration: underline; text-underline-offset: .18em; }
 .notification-history { list-style: none; margin: 0; padding: 0; }
 .notification-history li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 0; border-bottom: 1px solid color-mix(in srgb, var(--sub) 25%, transparent); }
+.notification-history li:first-child { padding-top: 0; }
+.notification-history li:last-child { padding-bottom: 0; border-bottom: 0; }
 .notification-history li > div { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 5px 12px; align-items: baseline; }
 .notification-history a { color: var(--text); text-decoration: none; }
 .notification-history a:hover { color: var(--main); }
@@ -68,6 +70,16 @@ export const socialStyles = `
 .notification-history .unread .notification-history-dot { background: var(--main); }
 .notification-history .unread a { font-weight: 600; }
 .notification-history button { white-space: nowrap; }
+.notification-loading { margin: 0; color: var(--sub); font-size: 13px; }
+.notification-more { margin-top: 12px; padding: 4px 0 0; font-size: 13px; }
+.notification-empty { display: flex; align-items: flex-start; gap: 12px; }
+.notification-empty > svg { flex: none; margin-top: 1px; color: var(--main); }
+.notification-empty-title { margin: 0; color: var(--text); font-size: 14px; font-weight: 500; }
+.notification-empty-copy { margin: 4px 0 0; color: var(--sub); font-size: 13px; line-height: 1.5; }
+.notifications-grid .section { margin-bottom: 28px; }
+.notifications-page .panel .social-list li { padding: 12px 0; }
+.notifications-page .panel .social-list li:first-child { padding-top: 0; }
+.notifications-page .panel .social-list li:last-child { padding-bottom: 0; border-bottom: 0; }
 .social-list { list-style: none; padding: 0; margin: 0; }
 .social-list li, .social-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .social-list li { justify-content: space-between; padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--sub) 25%, transparent); }

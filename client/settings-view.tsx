@@ -39,7 +39,7 @@ export function SettingsView({ settings, onChange, onReplaceSettings, onClearRun
       {group.settings.map((def) => <SettingRow key={`${def.kind}-${def.key}`} def={def} settings={settings} onChange={onChange}/>) }
     </section>)}
     {(matchesData || groups.length === 0) && <section class="settings-group" id="setting-your-data"><h2>your data</h2>
-      <div class="setting-row"><div><h3>import and export</h3><p>Move your settings to another browser, or share them.</p></div><div class="setting-control data-buttons"><button class="settings-action" onClick={() => file.current?.click()}>import</button><button class="settings-action" onClick={exportFile}>export</button><input ref={file} type="file" accept="application/json" hidden onChange={(e) => { void importFile((e.currentTarget as HTMLInputElement).files?.[0]); (e.currentTarget as HTMLInputElement).value = ""; }}/></div></div>
+      <div class="setting-row"><div><h3>import and export</h3><p>Move your settings to another browser, or share them.</p></div><div class="setting-control data-buttons"><button class="settings-action" onClick={() => file.current?.click()}>Import</button><button class="settings-action" onClick={exportFile}>Export</button><input ref={file} type="file" accept="application/json" hidden onChange={(e) => { void importFile((e.currentTarget as HTMLInputElement).files?.[0]); (e.currentTarget as HTMLInputElement).value = ""; }}/></div></div>
       <div class="setting-row"><div><h3>reset settings</h3><p>Puts every setting back to its default. Your runs stay.</p></div><div class="setting-control"><button class="settings-action" onClick={() => { if (window.confirm("Reset all settings to their defaults?")) onReplaceSettings(DEFAULTS); }}>Reset settings</button></div></div>
       <div class="setting-row"><div><h3>delete runs</h3><p>Erases your whole run history. There is no undo.</p></div><div class="setting-control"><button class="settings-action destructive" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClearRuns(); }}>Delete all runs</button></div></div>
     </section>}
@@ -112,6 +112,6 @@ function BannedField({ settings, onChange }: { settings: Settings; onChange: Pro
   };
   return <div><div class="article-setting">
     <ArticleSearch label="Ban an article" value={draft} placeholder="Article to ban" onInput={setDraft} onPick={add} onEnter={() => add()}/>
-    <button class="settings-action" onClick={() => add()}>ban</button>
+    <button class="settings-action" onClick={() => add()}>Ban</button>
   </div>{settings.banned.length > 0 && <ul class="banned-list">{settings.banned.map((title) => <li><button class="settings-action" aria-label={`Remove ${title}`} onClick={() => onChange("banned", settings.banned.filter((item) => item !== title))}>{title} ×</button></li>)}</ul>}</div>;
 }

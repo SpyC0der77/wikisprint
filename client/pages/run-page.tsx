@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Link } from "../routing";
-import { Section, PageHead, Leaderboard, pairTitle } from "../ui";
+import { Section, PageHead, Leaderboard, pairTitle, PairText } from "../ui";
 import { boardForRun, formatTime, rulesLabel, runRules, plural, type Run } from "../model";
 import { cachedArticle, loadArticle } from "../wiki";
 import { shortestPaths } from "../six-degrees";
@@ -17,7 +17,7 @@ export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onR
   return <main class="content-page dash">
     <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "run", id: run.id }]]} title={pairTitle(from, to)}
       meta={<>{new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {run.mode} · {rulesLabel(runRules(run))}{run.daily && <span class="chip">daily {run.daily}</span>}{legacyBroken && <span class="chip chip-warn">route no longer exists</span>}</>}
-      actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><button class="plain-button" onClick={() => onCopyResult(run)}>Copy result</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
+      actions={<><button class="button primary" onClick={() => onReplay(run)}>Replay</button><button class="plain-button" onClick={() => onCopyResult(run)}>Copy result</button><Link class="plain-button" to={{ page: "pair", from, to }}>Pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>Daily leaderboard</Link>}</>} />
     <dl class="panel stat-grid stat-strip">
       <div class="stat-hero"><dt>{finished ? "time" : "result"}</dt><dd>{finished ? `${formatTime(run.timeMs, decimals)}s` : run.outcome}</dd></div>
       <div><dt>clicks</dt><dd>{clicks}</dd></div>
@@ -135,7 +135,7 @@ export function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run
     </div>
     <div class="route-legend"><span><i class="sw-yours" />your route</span><span><i class="sw-optimal" />optimal route</span>{shortcuts.length > 0 && <span><i class="sw-shortcut" />shortcut you missed</span>}<span>Click any line to see its link.</span></div>
     {selected ? <div class="route-inspector">
-      <div class="route-inspector-head"><span>{selected.from} → {selected.to}{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${selected.saves}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}{linkMissing ? " · link no longer on this page" : ""}</span><button class="plain-button" onClick={() => setSelected(null)}>close</button></div>
+      <div class="route-inspector-head"><span><PairText from={selected.from} to={selected.to} />{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${selected.saves}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}{linkMissing ? " · link no longer on this page" : ""}</span><button class="plain-button" onClick={() => setSelected(null)}>Close</button></div>
       <div class="route-inspector-body" ref={inspectorScrollRef} onClickCapture={(event) => event.preventDefault()}>
         {inspectorState === "loading" && <p class="route-inspector-loading">Opening {selected.from}…</p>}
         {inspectorState === "failed" && <p class="route-inspector-loading">Couldn’t open {selected.from}.</p>}

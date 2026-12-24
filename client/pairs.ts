@@ -44,10 +44,19 @@ export async function checkPair(from: string, to: string) {
 }
 
 const dailyCache = new Map<string, Promise<DailyPair>>();
+const dailyResults = new Map<string, DailyPair>();
+export function cachedDailyPair(date: string): DailyPair | null {
+  return dailyResults.get(date) ?? null;
+}
 export function dailyPairFor(date: string): Promise<DailyPair> {
+  const cached = dailyResults.get(date);
+  if (cached) return Promise.resolve(cached);
   let pending = dailyCache.get(date);
   if (!pending) {
-    pending = prepareDailyPair(date);
+    pending = prepareDailyPair(date).then((pair) => {
+      dailyResults.set(date, pair);
+      return pair;
+    });
     dailyCache.set(date, pending);
     pending.catch(() => { if (dailyCache.get(date) === pending) dailyCache.delete(date); });
   }

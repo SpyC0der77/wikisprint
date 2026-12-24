@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { RACE_MAX_PLAYERS } from "../shared/daily";
+import { ArrowRightIcon } from "./ui";
 
 import type { Racer, RaceView } from "../shared/race";
 export type { Racer, RaceView } from "../shared/race";
@@ -55,7 +56,7 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
   const watching = started && !race.joined;
   return <main class="content-page dash race-page">
     <header class="page-head">
-      <h1>{race.from} <span class="title-arrow" aria-hidden="true">→</span><span class="sr-only"> to </span> <em>{race.to}</em></h1>
+      <h1>{race.from}<ArrowRightIcon class="title-arrow" /><span class="sr-only"> to </span><em>{race.to}</em></h1>
       <p class="page-meta">race · {MODE_LABEL[race.rules] ?? race.rules} · code {race.code} · {race.racers.length}/{RACE_MAX_PLAYERS} players{watching && <span class="chip">spectating · read-only</span>}</p>
     </header>
     {error && <p class="race-error" role="alert">{error}</p>}
@@ -70,13 +71,13 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
           {race.joined && race.isHost && <button class="button primary" disabled={busy} onClick={onStart}>Start race</button>}
           {race.joined && !race.isHost && <span class="race-wait">Waiting for the host to start…</span>}
           <button class="plain-button" onClick={onCopyLink}>Copy invite link</button>
-          {race.joined && <button class="plain-button" disabled={busy} onClick={onLeave}>{race.isHost ? "Cancel race" : "leave"}</button>}
+          {race.joined && <button class="plain-button" disabled={busy} onClick={onLeave}>{race.isHost ? "Cancel race" : "Leave"}</button>}
         </div>
       </div>
     </section>}
     {counting_down && <div class="race-countdown" role="timer" aria-live="polite">
       <span class="race-count">{Math.max(1, Math.ceil((race.startsAt! - now) / 1000))}</span>
-      <span class="race-ready">{race.joined ? "Get ready" : "starting"}</span>
+      <span class="race-ready">{race.joined ? "Get ready" : "Starting"}</span>
     </div>}
     {started && <section class="section">
       <div class="section-head"><h2>standings</h2>{!race.joined && <span class="section-aside" role="status">This race already started. You're watching live — spectating is read-only.</span>}</div>

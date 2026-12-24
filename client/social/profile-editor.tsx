@@ -52,7 +52,7 @@ export function ProfileEditor({
         <textarea value={bio} maxLength={160} rows={2} onInput={(e) => setBio(e.currentTarget.value)} />
       </label>
       <details class="profile-socials">
-        <summary>social links <span class="social-note">(optional)</span></summary>
+        <summary>Social links <span class="social-note">(optional)</span></summary>
         <p class="profile-help">Use a profile link or user ID for Discord and Spotify, and usernames elsewhere. Links are public. Clear a field to remove it.</p>
         <div class="handle-fields">
           {platforms.map(([platform]) => (

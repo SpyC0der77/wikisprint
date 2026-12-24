@@ -50,8 +50,8 @@ export function FriendActions({
       {state === "none" && button("request", "Add friend", true)}
       {state === "incoming" && (
         <>
-          {button("accept", "accept", true)}
-          {button("decline", "decline")}
+          {button("accept", "Accept", true)}
+          {button("decline", "Decline")}
         </>
       )}
       {state === "outgoing" && button("cancel", "Cancel request")}

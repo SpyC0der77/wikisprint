@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { Section, PageHead, Leaderboard, ModeSwitch, RunRow, pairTitle } from "../ui";
+import { Section, PageHead, Leaderboard, ModeSwitch, RunRow, pairTitle, ArrowRightIcon } from "../ui";
 import { description } from "../pairs";
 import { loadArticle, cleanTitle, type Article } from "../wiki";
 import { shortestPaths } from "../six-degrees";
@@ -43,7 +43,7 @@ export function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rule
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["pair", { page: "pair", from: F, to: T }]]} title={pairTitle(F, T)}
       meta={isDaily ? <span class="chip">today's daily pair</span> : undefined}
-      actions={error ? undefined : <><button class="button primary" disabled={!ends} onClick={() => onStart(F, T)}>start <span aria-hidden>→</span></button><button class="plain-button" onClick={() => onCopy(F, T)}>Copy link</button><button class="plain-button" disabled={!ends} onClick={() => onRace(F, T)}>Race a friend</button><ModeSwitch value={rules} onChange={onRules} /></>} />
+      actions={error ? undefined : <><button class="button primary start-button" disabled={!ends} onClick={() => onStart(F, T)}>Start <ArrowRightIcon /></button><button class="plain-button" onClick={() => onCopy(F, T)}>Copy link</button><button class="plain-button" disabled={!ends} onClick={() => onRace(F, T)}>Race a friend</button><ModeSwitch value={rules} onChange={onRules} /></>} />
     {error ? <div class="panel"><p class="pair-error">{error}</p></div> : <div class="dash-grid">
       <div class="dash-col">
         {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date, rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} />}

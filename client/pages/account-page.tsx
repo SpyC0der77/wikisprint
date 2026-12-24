@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { SignInWithGoogle } from "../auth";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { Link } from "../routing";
-import { Section, PageHead, Leaderboard, RunRow } from "../ui";
+import { Section, PageHead, Leaderboard, RunRow, PairText } from "../ui";
 import { dailyBoard, dayKey, formatTime, plural, rulesLabel, runRules, type Rules, type Run, type Stats } from "../model";
 
 export function AccountPage({ rules, signedIn, name, stats, runs, legacyRuns, decimals, onClear }: { rules: Rules; signedIn: boolean; name?: string | null; stats: Stats; runs: Run[]; legacyRuns: Set<string>; decimals: number; onClear: () => void }) {
@@ -30,7 +30,7 @@ export function AccountPage({ rules, signedIn, name, stats, runs, legacyRuns, de
         <Section title="recent runs" aside={runs.length ? <span>{plural(runs.length, "run")}</span> : undefined}>
           <div class="panel">
             {runs.length === 0 ? <p class="leaderboard-empty">No runs yet. <Link to={{ page: "play" }}>Play one</Link>.</p> : <>
-              {runs.slice(0, shown).map((run) => <RunRow run={run} decimals={decimals} label={`${run.from} → ${run.to}${runRules(run) !== "classic" ? ` · ${rulesLabel(runRules(run))}` : ""}`} badge={run.outcome === "finished" && stats.bestByPair.get(`${runRules(run)}:${run.from}→${run.to}`) === run.timeMs ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}
+              {runs.slice(0, shown).map((run) => <RunRow run={run} decimals={decimals} label={<><PairText from={run.from} to={run.to} />{runRules(run) !== "classic" ? ` · ${rulesLabel(runRules(run))}` : ""}</>} badge={run.outcome === "finished" && stats.bestByPair.get(`${runRules(run)}:${run.from}→${run.to}`) === run.timeMs ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`} title={legacyRuns.has(run.id) ? "This route no longer exists on Wikipedia" : undefined}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}
               {runs.length > shown && <button class="plain-button panel-more" onClick={() => setShown((n) => n + 30)}>Show {Math.min(30, runs.length - shown)} more</button>}
             </>}
           </div>
@@ -38,7 +38,7 @@ export function AccountPage({ rules, signedIn, name, stats, runs, legacyRuns, de
         {runs.length > 0 && <button class="plain-button danger" onClick={() => { if (window.confirm("Delete every run? This cannot be undone.")) onClear(); }}>Clear run history</button>}
       </div>
       <div class="dash-col">
-        <Leaderboard panel board={dailyBoard(dayKey(), rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} aside={<Link to={{ page: "leaderboards" }}>all leaderboards</Link>} />
+        <Leaderboard panel board={dailyBoard(dayKey(), rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} aside={<Link to={{ page: "leaderboards" }}>All leaderboards</Link>} />
       </div>
     </div>
   </main>;

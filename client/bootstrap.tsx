@@ -29,7 +29,7 @@ function Session() {
     return (
       <main class="loading-state">
         <button class="button" onClick={() => setFailed(false)}>
-          retry sign-in
+          Retry sign-in
         </button>
       </main>
     );
