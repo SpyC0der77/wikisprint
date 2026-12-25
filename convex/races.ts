@@ -89,7 +89,7 @@ export const createRace = mutation({
       if (r.madeAt < now - 86_400_000) await deleteRace(ctx, r);
     let code = newCode();
     for (let i = 0; i < 4 && (await byCode(ctx, code)); i++) code = newCode();
-    if (await byCode(ctx, code)) throw new Error("Could not create a race code. Try again.");
+    if (await byCode(ctx, code)) throw new Error("Couldn't create a race code. Try again.");
     if (args.friendKey) {
       if (!identity.isSignedIn) throw new Error("Choose a friend to invite.");
       const me = await ctx.db
@@ -106,7 +106,7 @@ export const createRace = mutation({
         throw new Error("Choose a friend to invite.");
       await ctx.db.patch(edge._id, { invite: code, invitedBy: me.key });
       const recipient = await ctx.db.query("profiles").withIndex("by_key", q => q.eq("key", args.friendKey!)).first();
-      if (recipient) await notify(ctx, recipient.ownerId, "race_invite", me.name.charAt(0).toUpperCase() + me.name.slice(1) + " invited you to race " + from + " → " + to + ".", "/friends");
+      if (recipient) await notify(ctx, recipient.ownerId, "race_invite", me.name + " invited you to race " + from + " → " + to + ".", "/friends");
     }
     await ctx.db.insert("races", { code, hostId: identity.userId, from, to, rules: args.rules, madeAt: now });
     await ctx.db.insert("racers", {

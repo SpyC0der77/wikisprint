@@ -185,7 +185,7 @@ export const record = internalMutation({
     }
     const status = posted ? "ranked" as const : "verified" as const;
     await ctx.db.patch(history._id, { status });
-    if (history.status === "pending") await notify(ctx, args.userId, "run_verified", "A pending run was verified.", "/run/" + encodeURIComponent(args.runId));
+    if (history.status === "pending") await notify(ctx, args.userId, "run_verified", "Your pending run was verified.", "/run/" + encodeURIComponent(args.runId));
     return { ranked: true, provisional: false, daily: args.daily, boards: args.boards, places, status };
   },
 });

@@ -3,7 +3,7 @@ import { Section, PageHead, Leaderboard, ModeSwitch, RunRow, pairTitle, ArrowRig
 import { description } from "../pairs";
 import { loadArticle, cleanTitle, type Article } from "../wiki";
 import { shortestPaths } from "../six-degrees";
-import { dailyBoard, dayKey, formatTime, pairBoard, plural, rulesLabel, runRules, type DailyPair, type Rules, type Run } from "../model";
+import { boardHeading, dailyBoard, dayKey, formatTime, pairBoard, plural, rulesLabel, runRules, type DailyPair, type Rules, type Run } from "../model";
 
 export function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rules, onRules, onStart, onRace, onCopy }: { from: string; to: string; runs: Run[]; decimals: number; dailyPair: DailyPair | null; legacyRuns: Set<string>; rules: Rules; onRules: (rules: Rules) => void; onStart: (from: string, to: string) => void; onRace: (from: string, to: string) => void; onCopy: (from: string, to: string) => void }) {
   const [ends, setEnds] = useState<{ from: Article; to: Article } | null>(null);
@@ -43,11 +43,11 @@ export function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rule
   return <main class="content-page dash">
     <PageHead crumbs={[["play", { page: "play" }], ["pair", { page: "pair", from: F, to: T }]]} title={pairTitle(F, T)}
       meta={isDaily ? <span class="chip">today's daily pair</span> : undefined}
-      actions={error ? undefined : <><button class="button primary start-button" disabled={!ends} onClick={() => onStart(F, T)}>Start <ArrowRightIcon /></button><button class="plain-button" onClick={() => onCopy(F, T)}>Copy link</button><button class="plain-button" disabled={!ends} onClick={() => onRace(F, T)}>Race a friend</button><ModeSwitch value={rules} onChange={onRules} /></>} />
+      actions={error ? undefined : <><button class="button primary start-button" disabled={!ends} onClick={() => onStart(F, T)}>start <ArrowRightIcon /></button><button class="plain-button" onClick={() => onCopy(F, T)}>copy pair link</button><button class="plain-button" disabled={!ends} onClick={() => onRace(F, T)}>race a friend</button><ModeSwitch value={rules} onChange={onRules} label="Find mode" /></>} />
     {error ? <div class="panel"><p class="pair-error">{error}</p></div> : <div class="dash-grid">
       <div class="dash-col">
-        {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date, rules)} heading={`today's daily · ${rulesLabel(rules)}`} decimals={decimals} />}
-        <Leaderboard panel board={pairBoard(F, T, rules)} heading={`pair leaderboard · ${rulesLabel(rules)}`} decimals={decimals} />
+        {isDaily && dailyPair && <Leaderboard panel board={dailyBoard(dailyPair.date, rules)} heading={boardHeading(true, rules)} decimals={decimals} />}
+        <Leaderboard panel board={pairBoard(F, T, rules)} heading={boardHeading(false, rules)} decimals={decimals} />
         <Section title={`your runs · ${rulesLabel(rules)}`} aside={mine.length ? <span>{plural(mine.length, "attempt")}</span> : undefined}>
           <div class="panel">
             {mine.length === 0 ? <p class="leaderboard-empty">You haven't played this pair in {rulesLabel(rules)} mode yet.</p> : <>
@@ -57,7 +57,7 @@ export function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rule
                 <div><dt>fewest clicks</dt><dd>{finished.length ? Math.min(...finished.map((run) => run.steps.length - 1)) : "—"}</dd></div>
                 <div><dt>reached</dt><dd>{finished.length}/{mine.length}</dd></div>
               </dl>
-              <div class="panel-rows">{mine.map((run) => <RunRow run={run} decimals={decimals} label={`${new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · ${run.mode}`} badge={best?.id === run.id && mine.length > 1 ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}</div>
+              <div class="panel-rows">{mine.map((run) => <RunRow run={run} decimals={decimals} label={`${new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · ${run.mode} · ${rulesLabel(runRules(run))}`} badge={best?.id === run.id && mine.length > 1 ? <span class={`pb-badge${legacyRuns.has(run.id) ? " legacy" : ""}`}>{legacyRuns.has(run.id) ? "legacy" : "PB"}</span> : undefined} />)}</div>
             </>}
           </div>
         </Section>
@@ -82,10 +82,10 @@ export function PairPage({ from, to, runs, decimals, dailyPair, legacyRuns, rule
             {route.status === "done" && route.paths[0] ? <>
               <p class="route-count"><strong>{plural(route.paths[0].length - 1, "click")}</strong><span>{plural(route.paths.length, "route")} this short</span></p>
               <ol class="step-list step-list-compact">{route.paths[0].map((title, i) => <li class={i === route.paths[0].length - 1 ? "step-end" : i === 0 ? "step-start" : ""}><span class="step-n">{i === 0 ? "start" : i}</span><span class="step-title">{title}</span></li>)}</ol>
-              <a class="panel-link" href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(F)}&target=${encodeURIComponent(T)}`} target="_blank" rel="noreferrer">See every route on Six Degrees of Wikipedia</a>
+              <a class="panel-link" href={`https://www.sixdegreesofwikipedia.com/?source=${encodeURIComponent(F)}&target=${encodeURIComponent(T)}`} target="_blank" rel="noreferrer">see every route on Six Degrees of Wikipedia</a>
             </> : route.status === "done" ? <p class="leaderboard-empty">No route found.</p> : <>
               <p class="leaderboard-empty">{route.status === "failed" ? "Six Degrees of Wikipedia didn't answer." : "Look up the fewest clicks this pair can be done in. Spoilers."}</p>
-              <button class="settings-action" disabled={route.status === "loading" || !ends} onClick={() => void findRoute()}>{route.status === "loading" ? "Finding…" : route.status === "failed" ? "Try again" : "Find the shortest route"}</button>
+              <button class="settings-action" disabled={route.status === "loading" || !ends} onClick={() => void findRoute()}>{route.status === "loading" ? "finding…" : route.status === "failed" ? "try again" : "find the shortest route"}</button>
             </>}
           </div>
         </Section>

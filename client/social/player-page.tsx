@@ -4,8 +4,8 @@ import { useState } from "preact/hooks";
 import { SignInWithGoogle } from "../auth";
 import { api, useQuery } from "../api";
 import { formatTime, plural, rulesLabel, type Rules } from "../model";
-import { Link, pathFor } from "../routing";
-import { PageHead, Section, PairText } from "../ui";
+import { Link, pathFor, type Route } from "../routing";
+import { PageHead, NotFoundPage, Section, PairText } from "../ui";
 import { PlayerLink, FriendActions, useFriendAction } from "./friend-actions";
 
 function ScoreLink({ board }: { board: string }) {
@@ -16,7 +16,7 @@ function ScoreLink({ board }: { board: string }) {
   if (kind === "daily")
     return (
       <span>
-        <Link to={{ page: "leaderboards", date: value }}>Daily {value}</Link> <small>{rules}</small>
+        <Link to={{ page: "leaderboards", date: value }}>daily {value}</Link> <small>{rules}</small>
       </span>
     );
   const [from, to] = value.split("|");
@@ -43,23 +43,27 @@ export function PlayerPage({
   const profile = useQuery(api.social.publicProfile, { key: playerKey });
   const actions = useFriendAction();
   const [copyMessage, setCopyMessage] = useState("");
-  if (profile === undefined) return null;
-  const crumbs: [string, { page: "friends" }][] = [["friends", { page: "friends" }]];
-  if (!profile)
+  const crumbs: [string, Route][] = [["play", { page: "play" }], ["friends", { page: "friends" }], ["profile", { page: "friends" }]];
+  if (profile === undefined)
     return (
       <main class="content-page social-page">
-        <PageHead crumbs={crumbs} title="profile not found" />
+        <PageHead crumbs={crumbs} title="profile" meta="Loading profile…" />
       </main>
+    );
+  if (!profile)
+    return (
+      <NotFoundPage crumbs={crumbs} title="profile not found" meta="This profile doesn't exist."
+        actions={<><Link class="button primary" to={{ page: "play" }}>back to play</Link><Link class="plain-button" to={{ page: "friends" }}>find players</Link></>} />
     );
   const friendButton = profile.own ? (
     <Link class="button" to={{ page: "friends" }}>
-      Edit profile
+      edit profile
     </Link>
   ) : profile.canRequest ? (
     <FriendActions playerKey={profile.key} state={profile.state} actions={actions} />
   ) : signedIn ? (
     <Link class="button primary" to={{ page: "friends" }}>
-      Create a profile to add friends
+      create a profile to add friends
     </Link>
   ) : (
     <SignInWithGoogle class="button primary" />
@@ -70,7 +74,7 @@ export function PlayerPage({
       await navigator.clipboard.writeText(url.href);
       setCopyMessage("Profile link copied.");
     } catch {
-      setCopyMessage("Couldn’t copy the link. You can copy it from the address bar.");
+      setCopyMessage("Couldn't copy the link. You can copy it from the address bar.");
     }
   }
   const stateText =
@@ -79,7 +83,7 @@ export function PlayerPage({
       : profile.state === "outgoing"
         ? "Friend request sent."
         : profile.state === "friends"
-          ? "friends"
+          ? "You're friends."
           : "";
   return (
     <main class="content-page social-page">
@@ -91,7 +95,7 @@ export function PlayerPage({
           <>
             {friendButton}
             <button class="plain-button" type="button" onClick={() => void copyProfile()}>
-              Copy profile link
+              copy profile link
             </button>
           </>
         }
@@ -129,37 +133,41 @@ export function PlayerPage({
       )}
       {profile.canRequest && !profile.own && (
         <Section title={plural(profile.mutualCount, "mutual friend")}>
-          {profile.mutuals.length ? (
+          <div class="panel">
+            {profile.mutuals.length ? (
+              <ul class="social-list">
+                {profile.mutuals.map((person) => (
+                  <li key={person.key}>
+                    <PlayerLink player={person} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p class="social-note">You don't share any friends yet.</p>
+            )}
+            {profile.mutualCount > profile.mutuals.length && (
+              <p class="social-note">And {profile.mutualCount - profile.mutuals.length} more.</p>
+            )}
+          </div>
+        </Section>
+      )}
+      <Section title="public scores">
+        <div class="panel">
+          {profile.scores.length ? (
             <ul class="social-list">
-              {profile.mutuals.map((person) => (
-                <li key={person.key}>
-                  <PlayerLink player={person} />
+              {profile.scores.map((score) => (
+                <li key={score.board}>
+                  <ScoreLink board={score.board} />
+                  <span class="social-note">
+                    {formatTime(score.timeMs, decimals)}s · {plural(score.clicks, "click")}
+                  </span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p class="social-note">You don’t share any friends yet.</p>
+            <p class="social-note">No leaderboard scores yet.</p>
           )}
-          {profile.mutualCount > profile.mutuals.length && (
-            <p class="social-note">and {profile.mutualCount - profile.mutuals.length} more</p>
-          )}
-        </Section>
-      )}
-      <Section title="public scores">
-        {profile.scores.length ? (
-          <ul class="social-list">
-            {profile.scores.map((score) => (
-              <li key={score.board}>
-                <ScoreLink board={score.board} />
-                <span class="social-note">
-                  {formatTime(score.timeMs, decimals)}s · {plural(score.clicks, "click")}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p class="social-note">No leaderboard scores yet.</p>
-        )}
+        </div>
       </Section>
     </main>
   );

@@ -15,6 +15,7 @@ export function ProfileEditor({
   const [bio, setBio] = useState(profile?.bio ?? "");
   const [handles, setHandles] = useState<Handles>(profile?.handles ?? {});
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const save = useMutation(api.social.saveProfile);
   async function submit(event: SubmitEvent) {
@@ -22,11 +23,12 @@ export function ProfileEditor({
     if (busy) return;
     setBusy(true);
     setMessage("");
+    setError("");
     try {
       await save({ name, bio, handles: normalizeHandles(handles) });
       setMessage(profile ? "Profile saved." : "Your public profile is live.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Couldn’t save your profile.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save your profile.");
     } finally {
       setBusy(false);
     }
@@ -38,7 +40,7 @@ export function ProfileEditor({
         Your name, bio, and leaderboard scores will be public.
       </p>
       <label>
-        Display name
+        display name
         <input
           value={name}
           minLength={2}
@@ -48,17 +50,17 @@ export function ProfileEditor({
         />
       </label>
       <label>
-        <span>Bio <span class="social-note">(optional)</span></span>
+        <span>bio <span class="social-note">(optional)</span></span>
         <textarea value={bio} maxLength={160} rows={2} onInput={(e) => setBio(e.currentTarget.value)} />
       </label>
       <details class="profile-socials">
-        <summary>Social links <span class="social-note">(optional)</span></summary>
+        <summary>social links <span class="social-note">(optional)</span></summary>
         <p class="profile-help">Use a profile link or user ID for Discord and Spotify, and usernames elsewhere. Links are public. Clear a field to remove it.</p>
         <div class="handle-fields">
           {platforms.map(([platform]) => (
             <label key={platform}>
               <span class="handle-label"><SocialIcon platform={platform} />{platform}</span>
-              <input placeholder={platform === "Discord" || platform === "Spotify" ? "Profile link or ID" : "@username"} autoCapitalize="none" spellcheck={false}
+              <input placeholder={platform === "Discord" || platform === "Spotify" ? "profile link or id" : "@username"} autoCapitalize="none" spellcheck={false}
                 maxLength={platform === "Discord" || platform === "Spotify" ? 512 : 41} value={handles[platform] ?? ""}
                 onInput={(e) => setHandles({ ...handles, [platform]: e.currentTarget.value })} />
             </label>
@@ -66,9 +68,10 @@ export function ProfileEditor({
         </div>
       </details>
       <button type="submit" class="button primary" disabled={busy}>
-        {profile ? "Save profile" : "Publish profile"}
+        {profile ? "save profile" : "publish profile"}
       </button>
-      {message && <p role="status">{message}</p>}
+      {error && <p class="social-error" role="alert">{error}</p>}
+      {message && <p class="social-note" role="status">{message}</p>}
     </form>
   );
 }

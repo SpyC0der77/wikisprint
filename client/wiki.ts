@@ -122,7 +122,7 @@ async function fetchArticle(job: Job, signal: AbortSignal): Promise<Article> {
     cache.set(title, article); cache.set(article.title, article);
     return article;
   }
-  if (response.status === 404) throw new Error(`Wikipedia has no article called “${title}”.`);
+  if (response.status === 404) throw new Error(`Wikipedia has no article called "${title}".`);
   if (response.status === 429) throw new Error("Wikipedia is rate limiting right now. Wait a moment and try again.");
   throw new Error("Wikipedia couldn't open that article.");
 }
@@ -148,7 +148,7 @@ async function pace(signal: AbortSignal) {
 function parseArticle(html: string, title: string, slug: string): Article {
   const document = new DOMParser().parseFromString(html, "text/html");
   const body = document.body;
-  if (!body.firstElementChild) throw new Error(`Wikipedia has no article called “${title}”.`);
+  if (!body.firstElementChild) throw new Error(`Wikipedia has no article called "${title}".`);
   const pageUrl = `${PAGE_URL}${encodeURIComponent(slug)}`;
   // Wikipedia wraps every section heading in a `.mw-heading` element; the Parsoid API returns
   // bare headings, so add the wrapper the skin's typography expects.

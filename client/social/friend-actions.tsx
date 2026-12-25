@@ -18,7 +18,7 @@ export function useFriendAction() {
     try {
       await change({ key, action });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn’t update the friendship.");
+      setError(err instanceof Error ? err.message : "Couldn't update the friendship.");
     } finally {
       setBusy(false);
     }
@@ -47,15 +47,15 @@ export function FriendActions({
   );
   return (
     <div class="social-actions">
-      {state === "none" && button("request", "Add friend", true)}
+      {state === "none" && button("request", "add friend", true)}
       {state === "incoming" && (
         <>
-          {button("accept", "Accept", true)}
-          {button("decline", "Decline")}
+          {button("accept", "accept", true)}
+          {button("decline", "decline")}
         </>
       )}
-      {state === "outgoing" && button("cancel", "Cancel request")}
-      {state === "friends" && button("remove", "Remove friend")}
+      {state === "outgoing" && button("cancel", "cancel request")}
+      {state === "friends" && button("remove", "remove friend")}
     </div>
   );
 }

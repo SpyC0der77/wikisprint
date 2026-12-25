@@ -5,7 +5,8 @@ export const socialStyles = `
 .social-form label { display: grid; gap: 6px; }
 .social-form input, .social-form textarea { width: 100%; padding: 12px; border: 1px solid var(--sub); border-radius: 6px; background: var(--alt); color: var(--text); font: inherit; }
 .social-form button { justify-self: start; }
-.app-shell > .friends-page .section-head h2 { font-size: 21px; letter-spacing: -.015em; color: var(--text); }
+.panel > .social-form:first-child { margin-top: 0; }
+.panel > .social-form:last-child { margin-bottom: 0; }
 .friends-setup { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 32px; }
 .friends-setup > .section { margin: 0; }
 .friends-setup > .section + .section { padding-left: 32px; border-left: 1px solid color-mix(in srgb, var(--sub) 35%, transparent); }
@@ -15,7 +16,7 @@ export const socialStyles = `
 .friends-page .social-form :is(input,textarea) { font-size: 16px; padding: 10px 12px; }
 .player-search { position: relative; }
 .player-search svg { position: absolute; width: 18px; top: 50%; left: 13px; transform: translateY(-50%); color: var(--sub); pointer-events: none; }
-.social-page .player-search input[type=search] { padding-left: 40px; }
+.social-page .player-search input[type=search] { padding-left: 40px; border: 0; }
 .player-search input::placeholder { color: color-mix(in srgb, var(--sub) 70%, var(--text)); }
 @media (max-width: 760px) {
   .friends-setup { grid-template-columns: minmax(0, 1fr); gap: 26px; }

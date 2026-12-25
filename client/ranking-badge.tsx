@@ -2,15 +2,15 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { RankingStatus } from "./sync";
 
 const rankingBadges = {
-  checking: { label: "Checking route", message: "We’re checking your route against Wikipedia.", tone: "neutral" },
-  pending: { label: "Verification pending", message: "Wikipedia was unavailable. We’ll retry automatically.", tone: "neutral" },
-  queued: { label: "Verified · awaiting sync", message: "Your route passed verification. The score is waiting to sync with the leaderboard.", tone: "neutral" },
-  ranked: { label: "Ranked", message: "Your score was posted to the leaderboard.", tone: "verified" },
-  verified: { label: "Verified", message: "Your route passed verification. The leaderboard keeps your existing best time.", tone: "verified" },
-  unranked: { label: "Unranked", message: "Your run is in your history.", tone: "warning" },
-  "posting-failed": { label: "Posting unconfirmed", message: "Leaderboard placement could not be confirmed.", tone: "warning" },
-  unknown: { label: "Status unavailable", message: "Leaderboard status is unavailable for this run.", tone: "neutral" },
-  legacy: { label: "Unranked", message: "This route no longer verifies.", tone: "warning" },
+  checking: { label: "checking route", message: "We're checking your route against Wikipedia.", tone: "neutral" },
+  pending: { label: "verification pending", message: "Wikipedia was unavailable. We'll retry automatically.", tone: "neutral" },
+  queued: { label: "verified · awaiting sync", message: "Your route passed verification. The score is waiting to sync with the leaderboard.", tone: "neutral" },
+  ranked: { label: "ranked", message: "Your score was posted to the leaderboard.", tone: "verified" },
+  verified: { label: "verified", message: "Your route passed verification. The leaderboard keeps your existing best time.", tone: "verified" },
+  unranked: { label: "unranked", message: "Your run is in your history.", tone: "warning" },
+  "posting-failed": { label: "posting unconfirmed", message: "Leaderboard placement could not be confirmed.", tone: "warning" },
+  unknown: { label: "status unavailable", message: "Leaderboard status is unavailable for this run.", tone: "neutral" },
+  legacy: { label: "legacy", message: "This route no longer verifies.", tone: "warning" },
 } satisfies Record<RankingStatus["status"] | "legacy", { label: string; message: string; tone: string }>;
 
 export function RankingBadge({ ranking, legacyBroken }: { ranking: RankingStatus; legacyBroken: boolean }) {
@@ -43,7 +43,7 @@ export function RankingBadge({ ranking, legacyBroken }: { ranking: RankingStatus
       if (event.pointerType !== "touch") setOpen((current) => current ?? "hover");
     }}
     onPointerLeave={() => setOpen((current) => (current === "hover" ? null : current))}>
-    <span class="sr-only" role="status" aria-atomic="true">Verification status: {badge.label}</span>
+    <span class="sr-only" role="status" aria-atomic="true">verification status: {badge.label}</span>
     <button type="button" class={`chip verification-badge verification-badge-${badge.tone}`}
       aria-describedby={tooltipId}
       onFocus={(event) => {

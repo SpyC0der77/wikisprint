@@ -1,5 +1,7 @@
 ﻿This repository is a Lakebed capsule. Read Lakebed's current capsule docs before changing its server or client API.
 
+UI copy rule: every sentence in user-facing prose must start with a capital letter, including standalone hints, empty states, and sentences after a period. Lowercase is only for short controls, labels, headings, chips, and options. Follow `capitalization.md` for terminology and fixed labels such as `Sign in with Google`.
+
 <!-- BEGIN:convex-agent-rules -->
 
 ## This is NOT the Convex you know

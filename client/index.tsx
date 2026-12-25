@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import popular from "../lib/popular.json";
 import { THEMES, isDark } from "../shared/themes";
-import { RACE_MAX_PLAYERS } from "../shared/daily";
 import { checkRun } from "./sync";
 import { serverStamp } from "./clock";
 import { RaceHud, RacePage, raceStyles } from "./race";
@@ -20,7 +19,7 @@ import { isDarkColor } from "./display";
 import { readLocal, writeLocal } from "./storage";
 import { useCloudSync } from "./use-cloud-sync";
 import { useRun } from "./use-run";
-import { BoardBadgeContext, ModeSwitch, ArrowRightIcon } from "./ui";
+import { BoardBadgeContext, ModeSwitch, ArrowRightIcon, NotFoundPage } from "./ui";
 import { RankingBadge } from "./ranking-badge";
 import { AccountPage } from "./pages/account-page";
 import { PairPage } from "./pages/pair-page";
@@ -145,7 +144,7 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
   const palette = activeThemeName === "custom" ? settings.customTheme : THEMES[activeThemeName as keyof typeof THEMES];
 
   useEffect(() => {
-    const label = pairView ? `${pairView.from} → ${pairView.to}` : page === "profile" ? "account" : page === "missing" ? "not found" : page === "race" ? "race" : page === "play" ? "" : page;
+    const label = pairView ? `${pairView.from} → ${pairView.to}` : page === "profile" ? "account" : page === "player" ? "profile" : page === "missing" ? "not found" : page === "race" ? "race" : page === "play" ? "" : page;
     document.title = label ? `${label} · wikisprint` : "wikisprint";
   }, [route]);
   useEffect(() => {
@@ -336,7 +335,7 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
 
   async function preparePair(forSettings: Settings): Promise<PreparedPair> {
     const listTitles = forSettings.pool === "list" ? readList((await loadArticle(forSettings.list)).html) : null;
-    if (listTitles && listTitles.length < 2) throw new Error(`Couldn't find enough articles on “${forSettings.list}”. Choose another list in settings.`);
+    if (listTitles && listTitles.length < 2) throw new Error(`Couldn't find enough articles on "${forSettings.list}". Choose another list in settings.`);
     const widePool = forSettings.pool === "wide" ? await fetch("/pools/wide.json").then((r) => r.json() as Promise<string[]>) : null;
     const sourceFor = (end: "start" | "target") => forSettings.pool === "list" && forSettings.listFor !== "both" && forSettings.listFor !== end ? popular as string[] : listTitles;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -574,14 +573,14 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       </nav>
       <div class="account-controls">
         <Link class="nav-button notification-link" to={{ page: "notifications" }} aria-current={page === "notifications" ? "page" : undefined}
-          aria-label={unreadNotifications ? "Notifications, unread items" : "Notifications, no unread items"}
-          title={unreadNotifications ? "Unread notifications" : "Notifications"}>
+          aria-label={unreadNotifications ? "notifications, unread items" : "notifications, no unread items"}
+          title={unreadNotifications ? "unread notifications" : "notifications"}>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9M10 20h4" />
           </svg>
           {unreadNotifications && <span class="notification-dot" aria-hidden="true" />}
         </Link>
-      <Link class="nav-button account-link" to={{ page: "profile" }} aria-current={page === "profile" ? "page" : undefined}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</Link>
+      <Link class="nav-button account-link" to={{ page: "profile" }} aria-current={page === "profile" ? "page" : undefined}>{auth.isSignedIn ? (auth.displayName || "account") : "account"}</Link>
       </div>
     </header>}
     {social.toast && <Link class="toast" to={{ page: "friends" }}><span role="status">{social.toast}</span></Link>}
@@ -593,7 +592,7 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       {settings.hudPosition === "top" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
       {racing.current && raceData && raceData.code === racing.current && <RaceHud race={raceData} />}
       <div class="article-stage">
-        {shielded && <div class="find-shield" role="status"><strong>article hidden</strong><span>The page lost focus, so the article is hidden until you come back. Find in page is off in {rulesLabel(activeRules)} mode. The timer is still running.</span></div>}
+        {shielded && <div class="find-shield" role="status"><strong>Article hidden</strong><span>The page lost focus, so the article is hidden until you come back. Find in page is off in {rulesLabel(activeRules)} mode. The timer is still running.</span></div>}
         {settings.contents && <aside class={`contents-sidebar ${activeContents ? "contents-open" : ""}`}><button class="contents-close" onClick={() => setActiveContents(false)}>close</button><nav aria-label="Article contents"><button onClick={() => scrollRef.current?.scrollTo({ top: 0 })}>top</button>{sections.map((section) => <button class={section.level === 3 ? "nested-section" : ""} onClick={() => articleHost.current?.querySelector(`#${CSS.escape(section.id)}`)?.scrollIntoView()}>{section.text}</button>)}</nav></aside>}
         <div class="article-scroll" ref={scrollRef} aria-label="Article"><article class="wiki-page wiki-article"><main id="content" class="mw-body"><header class="mw-body-header vector-page-titlebar no-font-mode-scale"><h1 id="firstHeading" class="firstHeading mw-first-heading"><span class="mw-page-title-main">{article.title}</span></h1></header><div id="bodyContent" class="vector-body" aria-labelledby="firstHeading"><div id="mw-content-text" class="mw-body-content"><div class="wiki-body mw-content-ltr mw-parser-output" lang="en" dir="ltr" ref={articleHost}/></div></div></main><p class="article-credit">From Wikipedia, CC BY-SA 4.0.</p></article></div>
       </div>
@@ -611,8 +610,8 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); outbox.setSettings(JSON.stringify(next)); }} onClearRuns={clearAllRuns}/>} 
     {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onRace={(from, to) => void newRace(from, to)} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
-    {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} />}
-    {page === "result" && phase !== "running" && <ResultPage id={route.id ?? ""} run={resultRun} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} optimalRoute={settings.optimalRoute} streak={stats.streak} loading={loading} raceBusy={raceBusy} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} onCopyLink={(from, to) => void copyText(challengeUrl(from, to), "Challenge link copied.")} onRace={(from, to, rules) => void newRace(from, to, rules)} />}
+    {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} raceBusy={raceBusy} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} onCopyLink={(from, to) => void copyText(challengeUrl(from, to), "Pair link copied.")} onRace={(from, to, rules) => void newRace(from, to, rules)} />}
+    {page === "result" && phase !== "running" && <ResultPage id={route.id ?? ""} run={resultRun} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} optimalRoute={settings.optimalRoute} loading={loading} raceBusy={raceBusy} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} onCopyLink={(from, to) => void copyText(challengeUrl(from, to), "Pair link copied.")} onRace={(from, to, rules) => void newRace(from, to, rules)} />}
     {page === "race" && phase !== "running" && <RacePage race={raceKey ? raceData : null} offset={raceOffset} decimals={settings.timerDecimals} busy={raceBusy} error={raceError}
       onJoin={() => void raceAction(() => joinRace({ code: raceKey }))}
       onLeave={() => void raceAction(async () => { await leaveRace({ code: raceKey }); setRaceCode(null); go({ page: "play" }); })}
@@ -620,10 +619,10 @@ export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; dis
       onCopyLink={() => void copyText(new URL(pathFor({ page: "race", code: raceKey }), location.origin).href, "Race link copied.")}
       onPlayAgain={raceData ? () => void newRace(raceData.from, raceData.to, raceData.rules as Rules) : undefined} />}
     {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} onPlayDaily={playDaily} />}
-    {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>Back to play</Link></p></main>}
+    {page === "missing" && phase !== "running" && <NotFoundPage crumbs={[["play", { page: "play" }], ["not found", { page: "play" }]]} title="not found" meta={<>There's nothing at <code>{location.pathname}</code>.</>} />}
     {page === "about" && phase !== "running" && <AboutPage />}
-    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={clearAllRuns} />}
-    {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
+    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} />}
+    {!zen && phase !== "running" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
   </div></BoardBadgeContext.Provider>;
 }
 
@@ -634,6 +633,6 @@ function runBar(settings: Settings, pair: { from: string; to: string }, steps: S
     {settings.clickCount && <span class="run-count">{steps.length - 1}<span> {steps.length === 2 ? "click" : "clicks"}</span></span>}
     {settings.timer && <span class="run-clock" role="timer">{formatTime(elapsed, settings.timerDecimals)}</span>}
     {settings.contents && sections.length > 0 && <button class="contents-toggle" aria-expanded={contentsOpen} onClick={() => setContentsOpen(!contentsOpen)}>contents</button>}
-    <button class="run-quit" onClick={() => quit("quit")} aria-label="Quit run">quit</button>
+    <button class="run-quit" onClick={() => quit("quit")} aria-label="quit run">quit</button>
   </header>;
 }

@@ -10,71 +10,74 @@ type Props = { name: string; data: Social; invite: (key: string) => void; busy: 
 
 function FriendsHome({ name, data, invite, busy }: Props) {
   const actions = useFriendAction();
-  if (data.profile === undefined) return <p role="status">Loading friends?</p>;
+  if (data.profile === undefined) return <p class="social-note" role="status">Loading friends…</p>;
   if (!data.profile)
     return (
       <div class="friends-setup">
         <Section title="create your profile">
-          <ProfileEditor defaultName={name} />
+          <div class="panel"><ProfileEditor defaultName={name} /></div>
         </Section>
         <PlayerSearch />
       </div>
     );
-  const groups = [
-    ["friends", "your friends", "Add someone from their profile to get started."],
-    ["incoming", "friend requests", "No open requests."],
-    ["outgoing", "sent requests", "No sent requests."],
-  ] as const;
+  const friends = data.people.filter((person) => person.state === "friends").sort((a, b) => Number(b.online) - Number(a.online));
+  const outgoing = data.people.filter((person) => person.state === "outgoing");
   return (
     <>
-      <Invitations people={data.people} />
-      <PlayerSearch />
-      <Section title="your profile" aside={<PlayerLink player={data.profile} />}>
-        <details>
-          <summary>Edit profile</summary>
-          <ProfileEditor profile={data.profile} defaultName={name} />
-        </details>
-      </Section>
+      <Invitations people={data.people} actions={actions} />
       {actions.error && (
         <p class="social-error" role="alert">
           {actions.error}
         </p>
       )}
-      {groups.map(([state, title, empty]) => {
-        const people = data.people
-          .filter((person) => person.state === state)
-          .sort((a, b) => Number(b.online) - Number(a.online));
-        return (
-          <Section key={state} title={title} aside={<span>{people.length}</span>}>
-            {people.length ? (
-              <ul class="social-list">
-                {people.map((person) => (
-                  <li key={person.key}>
-                    <span>
-                      <PlayerLink player={person} />{" "}
-                      {state === "friends" && (
-                        <small class={person.online ? "online" : "social-note"}>
-                          ● {person.online === null ? "status unavailable" : person.online ? "online" : "offline"}
-                        </small>
-                      )}
-                    </span>
-                    <div class="social-actions">
-                      {state === "friends" && (
-                        <button class="button primary" disabled={busy} onClick={() => invite(person.key)}>
-                          Invite to race
-                        </button>
-                      )}
-                      <FriendActions playerKey={person.key} state={state} actions={actions} />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p class="social-note">{empty}</p>
-            )}
-          </Section>
-        );
-      })}
+      <Section title="your friends" aside={<span>{friends.length}</span>}>
+        <div class="panel">
+          {friends.length ? (
+            <ul class="social-list">
+              {friends.map((person) => (
+                <li key={person.key}>
+                  <span>
+                    <PlayerLink player={person} />{" "}
+                    <small class={person.online ? "online" : "social-note"}>
+                      ● {person.online === null ? "status unavailable" : person.online ? "online" : "offline"}
+                    </small>
+                  </span>
+                  <div class="social-actions">
+                    <button class="button primary" disabled={busy} onClick={() => invite(person.key)}>
+                      invite to race
+                    </button>
+                    <FriendActions playerKey={person.key} state={person.state} actions={actions} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="social-note">Add someone from their profile to get started.</p>
+          )}
+        </div>
+      </Section>
+      <Section title="sent requests" aside={<span>{outgoing.length}</span>}>
+        <div class="panel">
+          {outgoing.length ? (
+            <ul class="social-list">
+              {outgoing.map((person) => (
+                <li key={person.key}>
+                  <span><PlayerLink player={person} /></span>
+                  <FriendActions playerKey={person.key} state={person.state} actions={actions} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="social-note">No sent requests.</p>
+          )}
+        </div>
+      </Section>
+      <PlayerSearch />
+      <Section title="your profile" aside={<PlayerLink player={data.profile} />}>
+        <div class="panel">
+          <ProfileEditor profile={data.profile} defaultName={name} />
+        </div>
+      </Section>
     </>
   );
 }

@@ -184,8 +184,8 @@ export const changeFriendship = mutation({
           .take(SOCIAL_LIMIT),
       ]);
       if (sent.length >= SOCIAL_LIMIT || received.length >= SOCIAL_LIMIT)
-        throw new Error("This request would exceed a player’s friends and requests limit.");
-      await notify(ctx, p.ownerId, "friend_request", me.name.charAt(0).toUpperCase() + me.name.slice(1) + " sent you a friend request.", "/friends");
+        throw new Error("This request would exceed a player's friends and requests limit.");
+      await notify(ctx, p.ownerId, "friend_request", me.name + " sent you a friend request.", "/friends");
       await ctx.db.insert("friendships", {
         pair: friendPair(me.key, key),
         sender: me.key,
@@ -195,7 +195,7 @@ export const changeFriendship = mutation({
     } else if (edge) {
       if (action === "accept") {
         await ctx.db.patch(edge._id, { accepted: 1 });
-        await notify(ctx, p.ownerId, "friend_accepted", me.name.charAt(0).toUpperCase() + me.name.slice(1) + " accepted your friend request.", "/player/" + me.key);
+        await notify(ctx, p.ownerId, "friend_accepted", me.name + " accepted your friend request.", "/player/" + me.key);
       }
       else await ctx.db.delete(edge._id);
     }
