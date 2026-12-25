@@ -4,7 +4,7 @@ import { Link, routeFromPath } from "../routing";
 import { useState } from "preact/hooks";
 import { SignInWithGoogle } from "../auth";
 import { PageHead, Section } from "../ui";
-import type { Social } from "./presence";
+import type { Social } from "../social/presence";
 
 export function NotificationsPage({ signedIn, data }: { signedIn: boolean; data: Social }) {
   const history = usePaginatedQuery(api.notifications.list, {}, { initialNumItems: 25 });

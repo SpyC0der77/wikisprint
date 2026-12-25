@@ -2,6 +2,7 @@
   "name": "wikisprint",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.29.3",
   "scripts": {
     "dev": "astro dev",
     "backend": "convex dev",
@@ -9,7 +10,7 @@
     "preview": "astro preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/judge.test.ts test/model.test.ts test/wiki.test.ts test/social.test.ts",
-    "check": "npm run typecheck && npm test"
+    "check": "pnpm run typecheck && pnpm test"
   },
   "dependencies": {
     "@astrojs/preact": "^6.1.7",

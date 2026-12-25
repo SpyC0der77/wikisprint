@@ -1,6 +1,6 @@
 import { api, convex } from "./api";
 // Wikipedia lookups used to choose pairs and today's daily pair.
-import popular from "../lib/popular.json";
+import popular from "../shared/popular.json";
 import { dailyCandidates } from "../shared/daily";
 import { loadArticle, cleanTitle, type Article } from "./wiki";
 import type { DailyPair } from "./model";

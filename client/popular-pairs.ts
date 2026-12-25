@@ -1,4 +1,4 @@
-import popular from "../lib/popular.json";
+import popular from "../shared/popular.json";
 import { seededRandom } from "../shared/daily";
 import { checkPair } from "./pairs";
 import { shortestPathInfo } from "./six-degrees";

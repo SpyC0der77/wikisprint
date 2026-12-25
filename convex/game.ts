@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { action, query, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { requirePlayer } from "./identity";
-import popular from "../lib/popular.json";
+import popular from "../shared/popular.json";
 import { dailyCandidates, dayKey, isDateKey } from "../shared/daily";
 import {
   computeDaily,
@@ -12,7 +12,7 @@ import {
   startToken,
   verifyRoute as verifyRouteWith,
   type Step,
-} from "../server/judge";
+} from "../shared/judge";
 
 async function wiki(params: Record<string, string>): Promise<any | null> {
   try {

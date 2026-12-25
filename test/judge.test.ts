@@ -1,7 +1,7 @@
 import {
   MAX_VERIFIED_CLICKS, SLACK_MS, computeDaily, finishMessage, judgeRun, parseRun, resolver, rulesPrefix, sha256, sign, startToken, toBase64Url, verifyRoute,
-} from "../server/judge.ts";
-import type { AskWiki, JudgeDeps, ParsedRun, Step, Verdict } from "../server/judge.ts";
+} from "../shared/judge.ts";
+import type { AskWiki, JudgeDeps, ParsedRun, Step, Verdict } from "../shared/judge.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 

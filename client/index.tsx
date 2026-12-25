@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import popular from "../lib/popular.json";
+import popular from "../shared/popular.json";
 import { THEMES, isDark } from "../shared/themes";
 import { checkRun } from "./sync";
 import { serverStamp } from "./clock";
@@ -27,9 +27,9 @@ import { RunPage } from "./pages/run-page";
 import { ResultPage } from "./pages/result-page";
 import { LeaderboardsPage } from "./pages/leaderboards-page";
 import { AboutPage } from "./pages/about-page";
-import { NotificationsPage } from "./social/notifications-page";
-import { FriendsPage } from "./social/friends-page";
-import { PlayerPage } from "./social/player-page";
+import { NotificationsPage } from "./pages/notifications-page";
+import { FriendsPage } from "./pages/friends-page";
+import { PlayerPage } from "./pages/player-page";
 import { useSocial } from "./social/presence";
 import { socialStyles } from "./social/styles";
 

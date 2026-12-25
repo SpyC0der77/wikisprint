@@ -4,13 +4,13 @@ Race from one Wikipedia article to another using only links. Astro serves the ex
 
 ## Setup
 
-Use Node 24 and Bun. Install with `bun install --frozen-lockfile`. Run `bun run backend` to connect a Convex project and regenerate its bindings. Set `PUBLIC_CONVEX_URL` in the local Astro environment to the deployment's HTTPS URL ending in `.convex.cloud`.
+Use Node 24 and pnpm. Install with `pnpm install --frozen-lockfile`. Run `pnpm run backend` to connect a Convex project and regenerate its bindings. Set `PUBLIC_CONVEX_URL` in the local Astro environment to the deployment's HTTPS URL ending in `.convex.cloud`.
 
 Configure [Convex Auth](https://labs.convex.dev/auth/setup/manual) for the deployment. Set `SITE_URL` to the app origin (normally `http://localhost:4321` locally), and configure the matching `JWT_PRIVATE_KEY` and `JWKS`. Register the Google OAuth callback at `https://<deployment>.convex.site/api/auth/callback/google`. Put `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` in Convex.
 
 Set `WIKISPRINT_SECRET` in Convex to a persistent random secret of at least 32 characters for ranked runs. Set `WIKISPRINT_CONTACT` to a contact URL or address for Wikimedia. Only the public deployment URL belongs in the browser bundle.
 
-Run `bun run dev` with the backend running. For production, deploy the Convex functions, build Astro with `bun run build` using the production deployment URL, and serve `dist/` with a fallback to `/index.html` for client routes. The included `public/_redirects` supplies this rule on hosts that support it.
+Run `pnpm run dev` with the backend running. For production, deploy the Convex functions, build Astro with `pnpm run build` using the production deployment URL, and serve `dist/` with a fallback to `/index.html` for client routes. The included `public/_redirects` supplies this rule on hosts that support it.
 
 ## Game and social features
 

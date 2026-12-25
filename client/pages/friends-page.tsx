@@ -1,10 +1,10 @@
-import type { Social } from "./presence";
-import { Invitations } from "./invites";
+import type { Social } from "../social/presence";
+import { Invitations } from "../social/invites";
 import { SignInWithGoogle } from "../auth";
-import { ProfileEditor } from "./profile-editor";
-import { PlayerSearch } from "./player-search";
+import { ProfileEditor } from "../social/profile-editor";
+import { PlayerSearch } from "../social/player-search";
 import { PageHead, Section } from "../ui";
-import { PlayerLink, FriendActions, useFriendAction } from "./friend-actions";
+import { PlayerLink, FriendActions, useFriendAction } from "../social/friend-actions";
 
 type Props = { name: string; data: Social; invite: (key: string) => void; busy: boolean };
 

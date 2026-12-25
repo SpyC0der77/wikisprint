@@ -1,4 +1,4 @@
-import { icons, SocialIcon } from "./social-icon";
+import { icons, SocialIcon } from "../social/social-icon";
 import { platforms } from "../../shared/socialLinks";
 import { useState } from "preact/hooks";
 import { SignInWithGoogle } from "../auth";
@@ -6,7 +6,7 @@ import { api, useQuery } from "../api";
 import { formatTime, plural, rulesLabel, type Rules } from "../model";
 import { Link, pathFor, type Route } from "../routing";
 import { PageHead, NotFoundPage, Section, PairText } from "../ui";
-import { PlayerLink, FriendActions, useFriendAction } from "./friend-actions";
+import { PlayerLink, FriendActions, useFriendAction } from "../social/friend-actions";
 
 function ScoreLink({ board }: { board: string }) {
   const match = /^(?:(nofind|links)\/)?(pair|daily):(.+)$/.exec(board);

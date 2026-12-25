@@ -8,7 +8,7 @@ import { requirePlayer } from "./identity";
 import { verifyRoute } from "./game";
 import { RACE_CODE_RE, RACE_COUNTDOWN_MS, RACE_MAX_PLAYERS } from "../shared/daily";
 import { friendPair } from "../shared/social";
-import { parseRun, SLACK_MS } from "../server/judge";
+import { parseRun, SLACK_MS } from "../shared/judge";
 import type { RaceView } from "../shared/race";
 
 const byCode = (ctx: QueryCtx, code: string) =>

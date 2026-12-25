@@ -10,5 +10,5 @@
     "types": ["astro/client", "node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["client", "convex", "server", "shared", "src"]
+  "include": ["client", "convex", "shared", "src"]
 }
