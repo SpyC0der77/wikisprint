@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/(account|profile|friends|notifications|player|settings|about|leaderboards?|pair|run|result|race)(/.*)?",
+      "destination": "/"
+    }
+  ]
+}

@@ -1,25 +1,37 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Link } from "../routing";
-import { Section, PageHead, Leaderboard, pairTitle } from "../ui";
-import { boardForRun, formatTime, rulesLabel, runRules, plural, type Run } from "../model";
+import { Section, PageHead, NotFoundPage, Leaderboard, RunMeta, pairTitle, PairText } from "../ui";
+import { boardForRun, formatTime, outcomeLabel, plural, runBoardHeading, runRules, type Run, type Rules } from "../model";
 import { cachedArticle, loadArticle } from "../wiki";
 import { shortestPaths } from "../six-degrees";
 
-export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onReplay, onCopyResult }: { run: Run | null; loaded: boolean; legacyBroken: boolean; decimals: number; ensureLegacy: (run: Run) => void; onReplay: (run: Run) => void; onCopyResult: (run: Run) => void }) {
-  if (!run) return <main class="content-page dash">
-    <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "profile" }]]} title="run not found"
-      meta={loaded ? "This run isn't in your history. Runs are only visible to the player who made them." : "Loading your runs…"} />
-  </main>;
+export function RunPage({ run, loaded, legacyBroken, decimals, raceBusy, ensureLegacy, onReplay, onCopyResult, onCopyLink, onRace }: {
+  run: Run | null; loaded: boolean; legacyBroken: boolean; decimals: number; raceBusy: boolean;
+  ensureLegacy: (run: Run) => void; onReplay: (run: Run) => void; onCopyResult: (run: Run) => void;
+  onCopyLink: (from: string, to: string) => void; onRace: (from: string, to: string, rules: Rules) => void;
+}) {
+  if (!run) return <NotFoundPage crumbs={[["play", { page: "play" }], ["account", { page: "profile" }], ["run", { page: "profile" }]]} title="run not found"
+    meta={loaded ? "This run isn't in your history. Runs are only visible to the player who made them." : "Loading your runs…"}
+    actions={<><Link class="button primary" to={{ page: "play" }}>back to play</Link><Link class="plain-button" to={{ page: "profile" }}>your account</Link></>} />;
   const from = run.steps[0]?.title ?? run.from, to = run.outcome === "finished" ? run.steps[run.steps.length - 1]?.title ?? run.to : run.to;
   const finished = run.outcome === "finished";
   const clicks = run.steps.length - 1;
   const slowest = Math.max(0, ...run.steps.map((step, i) => (i ? step.at - run.steps[i - 1].at : 0)));
+  const startedAt = new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   return <main class="content-page dash">
-    <PageHead crumbs={[["account", { page: "profile" }], ["run", { page: "run", id: run.id }]]} title={pairTitle(from, to)}
-      meta={<>{new Date(run.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {run.mode} · {rulesLabel(runRules(run))}{run.daily && <span class="chip">daily {run.daily}</span>}{legacyBroken && <span class="chip chip-warn">route no longer exists</span>}</>}
-      actions={<><button class="button primary" onClick={() => onReplay(run)}>replay</button><button class="plain-button" onClick={() => onCopyResult(run)}>copy result</button><Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>{run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily leaderboard</Link>}</>} />
+    <PageHead crumbs={[["play", { page: "play" }], ["account", { page: "profile" }], ["run", { page: "run", id: run.id }]]} title={pairTitle(from, to)}
+      meta={<><span>{startedAt}</span><RunMeta run={run} decimals={decimals} legacyBroken={legacyBroken} /></>}
+      actions={<>
+        <button type="button" class="button primary" onClick={() => onCopyResult(run)}>copy result</button>
+        <button type="button" class="plain-button" onClick={() => onReplay(run)}>replay</button>
+        <button type="button" class="plain-button" onClick={() => onCopyLink(from, to)}>copy pair link</button>
+        <Link class="plain-button" to={{ page: "pair", from, to }}>pair page</Link>
+        <Link class="plain-button" to={{ page: "result", id: run.id }}>result page</Link>
+        <button type="button" class="plain-button" disabled={raceBusy} onClick={() => onRace(from, to, runRules(run))}>race a friend</button>
+        {run.daily && <Link class="plain-button" to={{ page: "leaderboards", date: run.daily }}>daily board</Link>}
+      </>} />
     <dl class="panel stat-grid stat-strip">
-      <div class="stat-hero"><dt>{finished ? "time" : "result"}</dt><dd>{finished ? `${formatTime(run.timeMs, decimals)}s` : run.outcome}</dd></div>
+      <div class="stat-hero"><dt>{finished ? "time" : "result"}</dt><dd>{finished ? `${formatTime(run.timeMs, decimals)}s` : outcomeLabel(run.outcome)}</dd></div>
       <div><dt>clicks</dt><dd>{clicks}</dd></div>
       <div><dt>avg per click</dt><dd>{clicks ? `${formatTime(run.timeMs / clicks, decimals)}s` : "—"}</dd></div>
       <div><dt>slowest click</dt><dd>{clicks ? `${formatTime(slowest, decimals)}s` : "—"}</dd></div>
@@ -36,10 +48,10 @@ export function RunPage({ run, loaded, legacyBroken, decimals, ensureLegacy, onR
         </Section>
       </div>
       <div class="dash-col">
-        {finished ? <Leaderboard panel board={boardForRun(run)} heading={run.daily ? "daily leaderboard" : "pair leaderboard"} decimals={decimals} /> : <Section title="leaderboard"><div class="panel"><p class="leaderboard-empty">Only finished runs go on the leaderboard.</p></div></Section>}
+        {finished ? <Leaderboard panel board={boardForRun(run)} heading={runBoardHeading(run)} decimals={decimals} /> : <Section title="board"><div class="panel"><p class="leaderboard-empty">Only finished runs go on the leaderboard.</p></div></Section>}
       </div>
     </div>
-    {finished && <Section title="vs. the shortest route"><div class="panel"><RouteGraph key={run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} /></div></Section>}
+    {finished && <Section title="vs. the shortest route"><div class="panel"><RouteGraph key={"RouteGraph-" + run.id} result={run} legacyBroken={legacyBroken} ensureLegacy={ensureLegacy} /></div></Section>}
   </main>;
 }
 
@@ -101,7 +113,7 @@ export function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run
     return () => { active = false; };
   }, [selected]);
 
-  if (status === "idle" || status === "loading" || status === "failed") return <div class="route-lookup"><button class="plain-button" disabled={status === "loading"} onClick={() => void lookup()}>{status === "loading" ? "finding shortest routes…" : status === "failed" ? "try again" : "compare with the shortest route"}</button>{status === "failed" && <span>Six Degrees of Wikipedia didn’t answer.</span>}</div>;
+  if (status === "idle" || status === "loading" || status === "failed") return <div class="route-lookup"><button class="plain-button" disabled={status === "loading"} onClick={() => void lookup()}>{status === "loading" ? "Finding shortest routes…" : status === "failed" ? "try again" : "compare with the shortest route"}</button>{status === "failed" && <span>Six Degrees of Wikipedia didn't answer.</span>}</div>;
 
   const cols = Math.max(yourTitles.length, optimal?.length ?? 0, 1);
   const xFor = (index: number) => ((index + 0.5) / cols) * 1000;
@@ -119,7 +131,7 @@ export function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run
     </g>;
   };
   return <section class="route-graph-wrap" aria-label="Your route compared with the shortest route">
-    <p class="route-summary">optimal was <strong>{optClicks} {optClicks === 1 ? "click" : "clicks"}</strong> · you took {yourClicks} {yourClicks === 1 ? "click" : "clicks"}{diff > 0 ? ` · ${diff} extra` : diff < 0 ? " · you beat the known best" : " · you matched the optimal route"}{shortcuts.length ? ` · ${shortcuts.length} ${shortcuts.length === 1 ? "shortcut" : "shortcuts"} missed` : ""}{legacyBroken ? " · this route no longer exists" : ""}</p>
+    <p class="route-summary">The optimal route was <strong>{optClicks} {optClicks === 1 ? "click" : "clicks"}</strong> · you took {yourClicks} {yourClicks === 1 ? "click" : "clicks"}{diff > 0 ? ` · ${diff} extra` : diff < 0 ? " · you beat the known best" : " · you matched the optimal route"}{shortcuts.length ? ` · ${plural(shortcuts.length, "shortcut")} missed` : ""}{legacyBroken ? " · this route no longer exists" : ""}</p>
     <div class={`route-scroll${selected ? " has-selection" : ""}`}>
       <div class="route-canvas" style={{ width: `${Math.max(100, cols * 15)}%` }}>
         <svg viewBox="0 0 1000 220" preserveAspectRatio="none" aria-hidden="true">
@@ -133,12 +145,12 @@ export function RouteGraph({ result, legacyBroken, ensureLegacy }: { result: Run
         {(optimal ?? []).map((title, i) => <span key={`on-${i}`} class={`route-node${shared.has(title) ? " shared" : ""}`} style={{ left: `${((i + 0.5) / cols) * 100}%`, top: `${yOpt}px` }} title={title}>{title}</span>)}
       </div>
     </div>
-    <div class="route-legend"><span><i class="sw-yours" />your route</span><span><i class="sw-optimal" />optimal route</span>{shortcuts.length > 0 && <span><i class="sw-shortcut" />shortcut you missed</span>}<span>click any line to see its link</span></div>
+    <div class="route-legend"><span><i class="sw-yours" />your route</span><span><i class="sw-optimal" />optimal route</span>{shortcuts.length > 0 && <span><i class="sw-shortcut" />shortcut you missed</span>}<span>Click any line to see its link.</span></div>
     {selected ? <div class="route-inspector">
-      <div class="route-inspector-head"><span>{selected.from} → {selected.to}{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${selected.saves}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}{linkMissing ? " · link no longer on this page" : ""}</span><button class="plain-button" onClick={() => setSelected(null)}>close</button></div>
+      <div class="route-inspector-head"><span><PairText from={selected.from} to={selected.to} />{selected.kind === "shortcut" ? ` · shortcut${selected.saves ? `, saves ${plural(selected.saves, "click")}` : ""}` : selected.kind === "optimal" ? " · optimal route" : " · your step"}{linkMissing ? " · link no longer on this page" : ""}</span><button class="plain-button" onClick={() => setSelected(null)}>close</button></div>
       <div class="route-inspector-body" ref={inspectorScrollRef} onClickCapture={(event) => event.preventDefault()}>
-        {inspectorState === "loading" && <p class="route-inspector-loading">opening {selected.from}…</p>}
-        {inspectorState === "failed" && <p class="route-inspector-loading">Couldn’t open {selected.from}.</p>}
+        {inspectorState === "loading" && <p class="route-inspector-loading">Opening {selected.from}…</p>}
+        {inspectorState === "failed" && <p class="route-inspector-loading">Couldn't open {selected.from}.</p>}
         <div class="wiki-page route-inspector-page"><div class="wiki-body" ref={inspectorBodyRef} /></div>
       </div>
     </div> : null}

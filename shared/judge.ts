@@ -1,4 +1,4 @@
-// Run judging, kept free of Lakebed imports and database access so it can be tested on its own (see test/).
+// Run judging, kept free of database access so it can be tested on its own (see test/).
 // Anything that talks to Wikipedia or reads the clock is passed in.
 
 import { isDateKey } from "../shared/daily.ts";

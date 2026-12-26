@@ -60,6 +60,8 @@ export const pairBoard = (from: string, to: string, rules: Rules) => `${rulesPre
 export function boardForRun(run: Run) {
   return run.daily ? dailyBoard(run.daily, runRules(run)) : pairBoard(run.steps[0]?.title ?? run.from, run.steps[run.steps.length - 1]?.title ?? run.to, runRules(run));
 }
+export const boardHeading = (daily: boolean, rules: Rules) => `${daily ? "daily board" : "pair board"} · ${rulesLabel(rules)}`;
+export const runBoardHeading = (run: Run) => boardHeading(!!run.daily, runRules(run));
 export const plural = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
 export const choose = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
 export const pairSettingsKey = (settings: Settings) => JSON.stringify([settings.pool, settings.list, settings.listFor, settings.avoidDirect, settings.banned, settings.descriptions]);

@@ -1,41 +1,42 @@
-import { useAuth } from "lakebed/client";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import popular from "../lib/popular.json";
+import popular from "../shared/popular.json";
 import { THEMES, isDark } from "../shared/themes";
-import { RACE_PROGRESS_MAX, raceProgressGap } from "../shared/budget";
-import { RACE_MAX_PLAYERS } from "../shared/daily";
-import { checkRun, currentBudget } from "./sync";
+import { checkRun } from "./sync";
 import { serverStamp } from "./clock";
 import { RaceHud, RacePage, raceStyles } from "./race";
-import { styles } from "./style";
 import { ArticleSearch } from "./article-search";
 import { ARTICLE_FONTS, UI_FONTS, type Settings } from "./settings-data";
 import { SettingsView } from "./settings-view";
 import { cachedArticle, cleanTitle, loadArticle, prefetchArticle } from "./wiki";
-import { client } from "./api";
+import { api, useAction, useMutation, useQuery } from "./api";
 import { Link, pathFor, pairUrl, routeFromPath, setNavigate, type Page, type Route } from "./routing";
 import { checkPair, dailyPairFor, description, pairFromUrl, readList, wikiQuery } from "./pairs";
 import {
-  choose, computeStats, dailyBoard, dayKey, formatTime, pairSettingsKey, pbCandidates, rulesLabel, runEnds, runRules, shareText,
+  boardForRun, choose, computeStats, dailyBoard, dayKey, formatTime, pairSettingsKey, pbCandidates, rulesLabel, runEnds, runRules, shareText,
   type DailyPair, type Mode, type Outcome, type PreparedPair, type Rules, type Run, type Step,
 } from "./model";
 import { isDarkColor } from "./display";
 import { readLocal, writeLocal } from "./storage";
 import { useCloudSync } from "./use-cloud-sync";
 import { useRun } from "./use-run";
-import { ModeSwitch } from "./ui";
+import { BoardBadgeContext, ModeSwitch, ArrowRightIcon, NotFoundPage } from "./ui";
+import { RankingBadge } from "./ranking-badge";
 import { AccountPage } from "./pages/account-page";
 import { PairPage } from "./pages/pair-page";
 import { RunPage } from "./pages/run-page";
 import { ResultPage } from "./pages/result-page";
 import { LeaderboardsPage } from "./pages/leaderboards-page";
 import { AboutPage } from "./pages/about-page";
+import { NotificationsPage } from "./pages/notifications-page";
+import { FriendsPage } from "./pages/friends-page";
+import { PlayerPage } from "./pages/player-page";
+import { useSocial } from "./social/presence";
+import { socialStyles } from "./social/styles";
 
 const logo = <svg viewBox="0 0 40 24" class="logo" fill="none" aria-hidden="true"><path d="M6 18C10 4 18 4 20 12s10 8 14-6" stroke="var(--main)" stroke-width="3" stroke-linecap="round"/><circle cx="6" cy="18" r="4.5" fill="var(--sub)"/><circle cx="34" cy="6" r="4.5" fill="var(--main)"/></svg>;
 
-export function App() {
-  const auth = useAuth();
-  const saved = useRef(readLocal());
+export function App({ auth }: { auth: { userId: string; isSignedIn: boolean; displayName: string } }) {
+  const saved = useRef(useMemo(() => readLocal(auth.userId, auth.isSignedIn), [auth.userId]));
   const [route, setRoute] = useState<Route>(() => routeFromPath(location.pathname));
   const page = route.page;
   const [settings, setSettings] = useState<Settings>(saved.current.settings);
@@ -57,22 +58,20 @@ export function App() {
   const [raceBusy, setRaceBusy] = useState(false);
   const [raceError, setRaceError] = useState("");
   const raceKey = route.page === "race" ? route.code ?? "" : raceCode ?? "";
-  const raceData = client.useQuery("race", raceKey);
-  const createRace = client.useMutation("createRace");
-  const joinRace = client.useMutation("joinRace");
-  const leaveRace = client.useMutation("leaveRace");
-  const startRace = client.useMutation("startRace");
-  const raceProgress = client.useMutation("raceProgress");
-  const raceFinish = client.useMutation("raceFinish");
+  const raceData = useQuery(api.races.race, raceKey ? { code: raceKey } : "skip");
+  const createRace = useMutation(api.races.createRace);
+  const joinRace = useMutation(api.races.joinRace);
+  const leaveRace = useMutation(api.races.leaveRace);
+  const startRace = useMutation(api.races.startRace);
+  const raceProgress = useMutation(api.races.raceProgress);
+  const raceFinish = useAction(api.races.raceFinish);
   const launchedRaces = useRef<Set<string>>(new Set());
   const progressSentAt = useRef(0);
-  const progressTimer = useRef<number>();
-  const progressCount = useRef(0);
-  const raceRacerCount = useRef(0);
+  const progressTimer = useRef<number | undefined>(undefined);
   const activeRules: Rules = raceRules ?? settings.rules;
   const pairView = route.page === "pair" && route.from && route.to ? { from: route.from, to: route.to } : null;
   const [pairMenuOpen, setPairMenuOpen] = useState(false);
-  const dailyBoardData = client.useQuery("leaderboard", dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? dailyBoard(dailyPair.date, settings.rules) : "");
+  const dailyBoardData = useQuery(api.game.leaderboard, dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to ? { board: dailyBoard(dailyPair.date, settings.rules) } : "skip");
   const [desc, setDesc] = useState({ from: "", to: "" });
   const checkingLegacy = useRef<Set<string>>(new Set());
   const pushedLegacy = useRef<Set<string>>(new Set());
@@ -124,13 +123,14 @@ export function App() {
       racing.current = null;
       window.clearTimeout(progressTimer.current);
       setRaceRules(null);
-      void raceFinish(code, outcome, JSON.stringify(run)).catch((error) => setNotice(error instanceof Error ? error.message : "Couldn't report your finish to the race."));
+      void raceFinish({ code, outcome, payload: JSON.stringify(run) }).catch((error) => setNotice(error instanceof Error ? error.message : "Couldn't report your finish to the race."));
       go({ page: "race", code });
       return true;
     },
     onNewPairAfterZen: () => void deal(),
   });
 
+  const social = useSocial(phase === "running" || !!notice);
   const pageIsDark = settings.pageAppearance === "system" ? systemDark : settings.pageAppearance === "dark";
   const activeThemeName = runTheme && runTheme in THEMES
     ? runTheme
@@ -144,7 +144,7 @@ export function App() {
   const palette = activeThemeName === "custom" ? settings.customTheme : THEMES[activeThemeName as keyof typeof THEMES];
 
   useEffect(() => {
-    const label = pairView ? `${pairView.from} → ${pairView.to}` : page === "profile" ? "account" : page === "missing" ? "not found" : page === "race" ? "race" : page === "play" ? "" : page;
+    const label = pairView ? `${pairView.from} → ${pairView.to}` : page === "profile" ? "account" : page === "player" ? "profile" : page === "missing" ? "not found" : page === "race" ? "race" : page === "play" ? "" : page;
     document.title = label ? `${label} · wikisprint` : "wikisprint";
   }, [route]);
   useEffect(() => {
@@ -185,7 +185,7 @@ export function App() {
     updateTopInset(); viewport?.addEventListener("resize", updateTopInset); viewport?.addEventListener("scroll", updateTopInset); window.addEventListener("resize", updateTopInset);
     return () => { viewport?.removeEventListener("resize", updateTopInset); viewport?.removeEventListener("scroll", updateTopInset); window.removeEventListener("resize", updateTopInset); };
   }, []);
-  useEffect(() => { writeLocal(runs, settings); }, [runs, settings]);
+  useEffect(() => { writeLocal(auth.userId, auth.isSignedIn, runs, settings); }, [runs, settings]);
   useEffect(() => { void dailyPairFor(dayKey()).then((daily) => setDailyPair((current) => current ?? daily)).catch(() => {}); }, []);
   useEffect(() => { if (pendingReplay.current && page === "play" && phase !== "running" && pair.from && pair.to) { pendingReplay.current = false; void start(); } }, [page, pair, phase]);
   // Leaving a finished run for play puts the page back in pair-picker mode.
@@ -197,7 +197,6 @@ export function App() {
     const clear = window.setTimeout(() => setNotice(""), 4500);
     return () => { window.clearTimeout(leave); window.clearTimeout(clear); };
   }, [notice]);
-  // Learn the server's write-budget level (and clock offset) up front: it sets how long saves wait.
   useEffect(() => { void serverStamp(); }, []);
   // Whenever runs change (load, cloud merge, a finished run), recheck PB candidates whose verdict is stale.
   useEffect(() => { void ensureLegacyChecked(pbCandidates(runs)); }, [runs]);
@@ -255,7 +254,7 @@ export function App() {
       const find = (mod && (key === "f" || key === "g")) || key === "f3" || (!typing && !mod && !event.altKey && (key === "/" || key === "'"));
       if (!find) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      setNotice(`find in page is off in ${rulesLabel(activeRules)} mode.`);
+      setNotice(`Find in page is off in ${rulesLabel(activeRules)} mode.`);
     };
     check();
     const poll = window.setInterval(check, 150);
@@ -301,10 +300,11 @@ export function App() {
       }
       if (page !== "play" && phase !== "running") return;
       if (event.key.toLowerCase() === "z" && !typing && phase !== "running") { setModeOverride((current) => (current ?? settings.defaultMode) === "zen" ? "sprint" : "zen"); return; }
-      if (settings.newPairKey !== "off" && event.key.toLowerCase() === settings.newPairKey && !typing) {
+      const pairKey = settings.newPairKey === "esc" ? "Escape" : settings.newPairKey === "tab" ? "Tab" : null;
+      if (event.key === pairKey && !typing) {
         event.preventDefault();
         const action = event.shiftKey ? "replay" : "new";
-        if (phase === "running" && settings.confirmQuit && Date.now() - quitKeyAt.current > 1200) { quitKeyAt.current = Date.now(); pendingKeyAction.current = action; setNotice(`press ${event.shiftKey ? "shift + " : ""}${settings.newPairKey} again to ${action === "replay" ? "replay" : "quit"}`); return; }
+        if (phase === "running" && settings.confirmQuit && Date.now() - quitKeyAt.current > 1200) { quitKeyAt.current = Date.now(); pendingKeyAction.current = action; setNotice(`Press ${event.shiftKey ? "shift + " : ""}${settings.newPairKey} again to ${action === "replay" ? "replay" : "quit"}`); return; }
         if (phase === "running") { const wasRace = !!racing.current; const replay = !wasRace && (event.shiftKey || pendingKeyAction.current === "replay"); pendingKeyAction.current = "new"; end("quit", undefined, undefined, false); if (wasRace) return; if (replay) window.setTimeout(() => void start(), 0); else if (mode === "zen") window.setTimeout(() => void deal(), 30); }
         else if (phase === "done" && event.shiftKey) void start();
         else void deal();
@@ -335,7 +335,7 @@ export function App() {
 
   async function preparePair(forSettings: Settings): Promise<PreparedPair> {
     const listTitles = forSettings.pool === "list" ? readList((await loadArticle(forSettings.list)).html) : null;
-    if (listTitles && listTitles.length < 2) throw new Error(`Couldn't find enough articles on “${forSettings.list}”. Choose another list in settings.`);
+    if (listTitles && listTitles.length < 2) throw new Error(`Couldn't find enough articles on "${forSettings.list}". Choose another list in settings.`);
     const widePool = forSettings.pool === "wide" ? await fetch("/pools/wide.json").then((r) => r.json() as Promise<string[]>) : null;
     const sourceFor = (end: "start" | "target") => forSettings.pool === "list" && forSettings.listFor !== "both" && forSettings.listFor !== end ? popular as string[] : listTitles;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -456,45 +456,50 @@ export function App() {
     setPage("play");
     document.documentElement.classList.remove("in-run");
   }
-  /** Judges a run on the server (no write), shows the verdict, and queues the save. */
   async function saveFinishedRun(run: Run) {
     const payload = JSON.stringify(run);
     const base = { runId: run.id, startedAt: run.startedAt, payload };
-    if (run.outcome !== "finished") { outbox.addRun(base, false); return; }
+    const saving = outbox.addRun(base, "unknown");
+    if (run.outcome !== "finished") return;
     setCheckingRuns((prev) => new Set(prev).add(run.id));
-    const check = await checkRun(run.id, payload);
+    const check = (await saving) ? await checkRun(run.id, payload) : null;
     setCheckingRuns((prev) => {
       const remaining = new Set(prev);
       remaining.delete(run.id);
       return remaining;
     });
-    if (!check?.ranked || !check.finish || !check.boards) {
-      if (check?.reason) setNotice(check.reason);
-      outbox.addRun(base, false, check?.reason ?? "Leaderboard verification was unavailable.");
+    if (!check) {
+      void outbox.addRun(base, "posting-failed", "Leaderboard verification was unavailable.");
       return;
     }
-    // Show where the run placed now; the board itself catches up when the outbox sends.
+    if (!check.ranked) {
+      if (check?.reason) setNotice(check.reason);
+      void outbox.addRun(base, "unranked", check?.reason ?? "Leaderboard verification was unavailable.");
+      return;
+    }
     const daily = check.provisional ? undefined : check.places?.find((place) => place.board.includes("daily:"));
     if (daily?.rank && run.daily) setDailyPlace({ date: run.daily, rules: runRules(run), rank: daily.rank, total: daily.total });
-    outbox.addRun({ ...base, finish: check.finish, boards: check.boards, provisional: check.provisional }, !!check.urgent);
+    void outbox.addRun(base, check.provisional ? "pending" : check.status);
   }
-  /** Progress goes out at most as often as the server's budget allows (the latest state wins), or not at all when writes run short. */
   function sendRaceProgress(code: string, clicks: number, current: string) {
     window.clearTimeout(progressTimer.current);
-    if (progressCount.current >= RACE_PROGRESS_MAX) return;
-    const gap = raceProgressGap(currentBudget(), raceRacerCount.current);
-    if (gap === null) return;
-    const send = () => { progressSentAt.current = Date.now(); progressCount.current++; void raceProgress(code, clicks, current).catch(() => {}); };
+    const gap = 350;
+    const send = () => {
+      progressSentAt.current = Date.now();
+      void raceProgress({ code, clicks, current }).catch(() => {});
+    };
     const wait = progressSentAt.current + gap - Date.now();
     if (wait <= 0) send(); else progressTimer.current = window.setTimeout(() => { if (racing.current === code) send(); }, wait);
   }
-  async function newRace(from: string, to: string, rules: Rules = settings.rules) {
-    if (!from.trim() || !to.trim() || raceBusy) return;
+  async function newRace(from: string, to: string, rules: Rules = settings.rules, friendKey = "") {
+    if (raceBusy || (!friendKey && (!from.trim() || !to.trim()))) return;
     setRaceBusy(true); setRaceError("");
     try {
+      if (friendKey && (!from.trim() || !to.trim())) ({ from, to } = await preparePair(settings));
       const [first, last] = await Promise.all([loadArticle(from), loadArticle(to)]);
       if (first.title === last.title) throw new Error("Choose two different articles.");
-      const code = await createRace(first.title, last.title, rules);
+      const code = await createRace({ from: first.title, to: last.title, rules, friendKey });
+      if (friendKey) setNotice("Race invite sent.");
       go({ page: "race", code });
     } catch (error) { setNotice(error instanceof Error ? error.message : "Couldn't create the race."); }
     setRaceBusy(false);
@@ -511,8 +516,6 @@ export function App() {
       const stamp = await serverStamp();
       racing.current = race.code;
       progressSentAt.current = 0;
-      progressCount.current = 0;
-      raceRacerCount.current = race.racers.length;
       setRaceCode(race.code);
       setRaceRules(race.rules as Rules);
       setPair({ from: first.title, to: last.title });
@@ -539,33 +542,57 @@ export function App() {
     if (["pool", "list", "listFor", "avoidDirect", "banned", "descriptions"].includes(key as string)) preparedPair.current = null;
     if (["pool", "list", "listFor", "avoidDirect", "banned"].includes(key as string)) setPair({ from: "", to: "" });
   }
-  // The board's own copy lags until the outbox sends, so a better place from the finish check wins meanwhile.
   const boardMine = dailyBoardData?.mine ?? null;
   const freshPlace = dailyPlace && dailyPair && dailyPlace.date === dailyPair.date && dailyPlace.rules === settings.rules ? dailyPlace : null;
   const dailyRank = freshPlace && (!boardMine || freshPlace.rank < boardMine.rank) ? freshPlace : boardMine;
   const stats = useMemo(() => computeStats(runs), [runs]);
   const resultRun = page === "result" && route.id ? runs.find((run) => run.id === route.id) ?? (result?.id === route.id ? result : null) : null;
-  if (auth.isLoading) return <main class="loading-state">wikisprint</main>;
+  const unreadNotifications = useQuery(api.notifications.unread, {});
   const zen = page === "play" && mode === "zen" && phase !== "running";
-  return <div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
-    <style>{styles + raceStyles}</style>
+  const badgeForBoard = (board: string) => {
+    let best: Run | null = null;
+    for (const run of runs)
+      if (run.outcome === "finished" && boardForRun(run) === board && (!best || run.timeMs < best.timeMs)) best = run;
+    if (!best) return null;
+    const legacy = legacyRuns.has(best.id);
+    const ranking = checkingRuns.has(best.id) ? { status: "checking" as const } : outbox.rankingFor(best.id);
+    if (!legacy && ranking.status === "unknown") return null;
+    return <RankingBadge ranking={ranking} legacyBroken={legacy} />;
+  };
+  return <BoardBadgeContext.Provider value={badgeForBoard}><div class={`app-shell ${zen || phase === "running" ? "bare-shell" : ""}`}>
+    <style>{raceStyles + socialStyles}</style>
     {!zen && phase !== "running" && <header class="topbar">
       <Link class="brand" to={{ page: "play" }} aria-label="wikisprint home">{logo}<span>wikisprint</span></Link>
       <nav aria-label="Main navigation">
         <Link class="nav-button" to={{ page: "play" }} aria-current={page === "play" ? "page" : undefined}>play</Link>
         <Link class="nav-button" to={{ page: "leaderboards" }} aria-current={page === "leaderboards" ? "page" : undefined}>leaderboards</Link>
+        <Link class="nav-button friends-nav" to={{ page: "friends" }} aria-current={page === "friends" ? "page" : undefined}>friends{social.online > 0 && <span class="online"> ● {social.online}</span>}</Link>
         <Link class="nav-button" to={{ page: "settings" }} aria-current={page === "settings" ? "page" : undefined}>settings</Link>
         <Link class="nav-button" to={{ page: "about" }} aria-current={page === "about" ? "page" : undefined}>about</Link>
       <button class="nav-button zen-toggle" aria-pressed={mode === "zen"} onClick={() => setModeOverride(mode === "zen" ? "sprint" : "zen")}>zen mode</button>
       </nav>
-      <Link class="nav-button account-link" to={{ page: "profile" }} aria-current={page === "profile" ? "page" : undefined}>{auth.isSignedIn ? (auth.displayName || "profile") : "account"}</Link>
+      <div class="account-controls">
+        <Link class="nav-button notification-link" to={{ page: "notifications" }} aria-current={page === "notifications" ? "page" : undefined}
+          aria-label={unreadNotifications ? "notifications, unread items" : "notifications, no unread items"}
+          title={unreadNotifications ? "unread notifications" : "notifications"}>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9M10 20h4" />
+          </svg>
+          {unreadNotifications && <span class="notification-dot" aria-hidden="true" />}
+        </Link>
+      <Link class="nav-button account-link" to={{ page: "profile" }} aria-current={page === "profile" ? "page" : undefined}>{auth.isSignedIn ? (auth.displayName || "account") : "account"}</Link>
+      </div>
     </header>}
+    {social.toast && <Link class="toast" to={{ page: "friends" }}><span role="status">{social.toast}</span></Link>}
+    {page === "notifications" && phase !== "running" && <NotificationsPage signedIn={auth.isSignedIn} data={social} />}
+    {page === "friends" && phase !== "running" && <FriendsPage signedIn={auth.isSignedIn} name={auth.displayName ?? ""} data={social} busy={raceBusy} invite={(key) => void newRace(pair.from, pair.to, settings.rules, key)} />}
+    {page === "player" && phase !== "running" && <PlayerPage key={route.id} playerKey={route.id ?? ""} signedIn={auth.isSignedIn} decimals={settings.timerDecimals} />}
     {notice && <div key="notice" class={`toast${noticeLeaving ? " toast-leaving" : ""}`} role="status" aria-live="polite"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg><span>{notice}</span></div>}
     {phase === "running" && page === "play" && article ? <div class="run-screen">
       {settings.hudPosition === "top" && runBar(settings, pair, steps, desc, currentTime, sections, activeContents, setActiveContents, end)}
       {racing.current && raceData && raceData.code === racing.current && <RaceHud race={raceData} />}
       <div class="article-stage">
-        {shielded && <div class="find-shield" role="status"><strong>article hidden</strong><span>The page lost focus, so the article is hidden until you come back. Find in page is off in {rulesLabel(activeRules)} mode. The timer is still running.</span></div>}
+        {shielded && <div class="find-shield" role="status"><strong>Article hidden</strong><span>The page lost focus, so the article is hidden until you come back. Find in page is off in {rulesLabel(activeRules)} mode. The timer is still running.</span></div>}
         {settings.contents && <aside class={`contents-sidebar ${activeContents ? "contents-open" : ""}`}><button class="contents-close" onClick={() => setActiveContents(false)}>close</button><nav aria-label="Article contents"><button onClick={() => scrollRef.current?.scrollTo({ top: 0 })}>top</button>{sections.map((section) => <button class={section.level === 3 ? "nested-section" : ""} onClick={() => articleHost.current?.querySelector(`#${CSS.escape(section.id)}`)?.scrollIntoView()}>{section.text}</button>)}</nav></aside>}
         <div class="article-scroll" ref={scrollRef} aria-label="Article"><article class="wiki-page wiki-article"><main id="content" class="mw-body"><header class="mw-body-header vector-page-titlebar no-font-mode-scale"><h1 id="firstHeading" class="firstHeading mw-first-heading"><span class="mw-page-title-main">{article.title}</span></h1></header><div id="bodyContent" class="vector-body" aria-labelledby="firstHeading"><div id="mw-content-text" class="mw-body-content"><div class="wiki-body mw-content-ltr mw-parser-output" lang="en" dir="ltr" ref={articleHost}/></div></div></main><p class="article-credit">From Wikipedia, CC BY-SA 4.0.</p></article></div>
       </div>
@@ -575,37 +602,37 @@ export function App() {
       {dailyPair && pair.from === dailyPair.from && pair.to === dailyPair.to && <p class="daily-line">{dailyPair.date === dayKey() ? "daily pair" : `daily pair · ${dailyPair.date}`}{stats.streak ? ` · ${stats.streak}-day streak` : ""}{dailyRank ? ` · ranked #${dailyRank.rank} of ${dailyRank.total}` : ""}</p>}
       <section class="pair-picker" aria-label="Choose articles">
         {!zen && <div class="play-mode-bar"><ModeSwitch value={settings.rules} onChange={(rules) => update("rules", rules)} /></div>}
-        <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><ArticleSearch label="Start article" placeholder="start article" value={pair.from} onInput={(value) => setPair((p) => ({ ...p, from: value }))} onPick={(title) => setPair((p) => ({ ...p, from: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.from : ""}</p></div></div>
-        <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><ArticleSearch inputClass="target-input" label="Target article" placeholder="target article" value={pair.to} onInput={(value) => setPair((p) => ({ ...p, to: value }))} onPick={(title) => setPair((p) => ({ ...p, to: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.to : ""}</p></div></div>
-        <div class="pair-actions"><button class="button primary" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "go" : "start"} <span aria-hidden>→</span></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "skip" : "random"}</button><button class="plain-button" onClick={() => void dealDaily()}>daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>pair page</Link> : <button role="menuitem" disabled>pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>copy link</button><button role="menuitem" disabled={!pair.from || !pair.to || raceBusy} onClick={() => { setPairMenuOpen(false); void newRace(pair.from, pair.to); }}>race a friend</button></div>}</div></div>
+        <div class="pair-end"><span class="side-label">from</span><div class="title-wrap"><ArticleSearch label="Start article" placeholder="Start article" value={pair.from} onInput={(value) => setPair((p) => ({ ...p, from: value }))} onPick={(title) => setPair((p) => ({ ...p, from: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.from : ""}</p></div></div>
+        <div class="pair-end"><span class="side-label">to</span><div class="title-wrap"><ArticleSearch inputClass="target-input" label="Target article" placeholder="Target article" value={pair.to} onInput={(value) => setPair((p) => ({ ...p, to: value }))} onPick={(title) => setPair((p) => ({ ...p, to: title }))} onEnter={() => void start()}/><p class="byline">{settings.descriptions ? desc.to : ""}</p></div></div>
+        <div class="pair-actions"><button class="button primary start-button" disabled={loading} onClick={() => void start()}>{mode === "zen" ? "Go" : "Start"} <ArrowRightIcon /></button><button class="plain-button" onClick={() => void deal()}>{mode === "zen" ? "Skip" : "Random"}</button><button class="plain-button" onClick={() => void dealDaily()}>Daily</button><div class="pair-menu"><button class="plain-button menu-toggle" aria-label="More options for this pair" aria-haspopup="menu" aria-expanded={pairMenuOpen} onClick={() => setPairMenuOpen((open) => !open)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></button>{pairMenuOpen && <div class="pair-menu-list" role="menu">{pair.from.trim() && pair.to.trim() ? <Link role="menuitem" to={{ page: "pair", from: pair.from.trim(), to: pair.to.trim() }}>Pair page</Link> : <button role="menuitem" disabled>Pair page</button>}<button role="menuitem" disabled={!pair.from || !pair.to} onClick={() => { setPairMenuOpen(false); void copyText(challengeUrl(), "Challenge link copied."); }}>Copy link</button><button role="menuitem" disabled={!pair.from || !pair.to || raceBusy} onClick={() => { setPairMenuOpen(false); void newRace(pair.from, pair.to); }}>Race a friend</button></div>}</div></div>
       </section>
-      {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "go" : "start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "sprint" : "zen mode"}</span></p>}
+      {settings.keyHints && <p class="key-hints"><kbd>enter</kbd> {mode === "zen" ? "Go" : "Start"}{settings.newPairKey !== "off" && <span><kbd>{settings.newPairKey}</kbd> Random pair</span>}<span><kbd>z</kbd> {mode === "zen" ? "Sprint" : "Zen mode"}</span></p>}
     </main> : null}
     {page === "settings" && phase !== "running" && <SettingsView settings={settings} onChange={update} onReplaceSettings={(next) => { preparedPair.current = null; preparingPair.current = null; setSettings(next); setPair({ from: "", to: "" }); outbox.setSettings(JSON.stringify(next)); }} onClearRuns={clearAllRuns}/>} 
     {page === "pair" && phase !== "running" && pairView && <PairPage key={`${pairView.from}|${pairView.to}`} from={pairView.from} to={pairView.to} runs={runs} decimals={settings.timerDecimals} dailyPair={dailyPair} legacyRuns={legacyRuns} rules={settings.rules} onRules={(rules) => update("rules", rules)} onStart={startPair} onRace={(from, to) => void newRace(from, to)} onCopy={(from, to) => void copyText(pairUrl(from, to), "Pair link copied.")} />}
-    {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} />}
-    {page === "result" && phase !== "running" && <ResultPage id={route.id ?? ""} run={resultRun} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} optimalRoute={settings.optimalRoute} streak={stats.streak} ranking={resultRun && checkingRuns.has(resultRun.id) ? { status: "checking" } : outbox.rankingFor(route.id ?? "")} loading={loading} raceBusy={raceBusy} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} onCopyLink={(from, to) => void copyText(challengeUrl(from, to), "Challenge link copied.")} onRace={(from, to, rules) => void newRace(from, to, rules)} />}
+    {page === "run" && phase !== "running" && <RunPage run={runs.find((run) => run.id === route.id) ?? null} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} raceBusy={raceBusy} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} onCopyLink={(from, to) => void copyText(challengeUrl(from, to), "Pair link copied.")} onRace={(from, to, rules) => void newRace(from, to, rules)} />}
+    {page === "result" && phase !== "running" && <ResultPage id={route.id ?? ""} run={resultRun} loaded={cloudLoaded} legacyBroken={legacyRuns.has(route.id ?? "")} decimals={settings.timerDecimals} optimalRoute={settings.optimalRoute} loading={loading} raceBusy={raceBusy} ensureLegacy={(run) => void ensureLegacyChecked([run])} onReplay={replayRun} onCopyResult={(run) => void copyRunResult(run)} onCopyLink={(from, to) => void copyText(challengeUrl(from, to), "Pair link copied.")} onRace={(from, to, rules) => void newRace(from, to, rules)} />}
     {page === "race" && phase !== "running" && <RacePage race={raceKey ? raceData : null} offset={raceOffset} decimals={settings.timerDecimals} busy={raceBusy} error={raceError}
-      onJoin={() => void raceAction(() => joinRace(raceKey))}
-      onLeave={() => void raceAction(async () => { await leaveRace(raceKey); setRaceCode(null); go({ page: "play" }); })}
-      onStart={() => void raceAction(() => startRace(raceKey))}
+      onJoin={() => void raceAction(() => joinRace({ code: raceKey }))}
+      onLeave={() => void raceAction(async () => { await leaveRace({ code: raceKey }); setRaceCode(null); go({ page: "play" }); })}
+      onStart={() => void raceAction(() => startRace({ code: raceKey }))}
       onCopyLink={() => void copyText(new URL(pathFor({ page: "race", code: raceKey }), location.origin).href, "Race link copied.")}
       onPlayAgain={raceData ? () => void newRace(raceData.from, raceData.to, raceData.rules as Rules) : undefined} />}
     {page === "leaderboards" && phase !== "running" && <LeaderboardsPage initialRules={settings.rules} date={route.date} runs={runs} decimals={settings.timerDecimals} onPlayDaily={playDaily} />}
-    {page === "missing" && phase !== "running" && <main class="content-page"><h1>not found</h1><p>There's nothing at <code>{location.pathname}</code>.</p><p><Link to={{ page: "play" }}>back to play</Link></p></main>}
+    {page === "missing" && phase !== "running" && <NotFoundPage crumbs={[["play", { page: "play" }], ["not found", { page: "play" }]]} title="not found" meta={<>There's nothing at <code>{location.pathname}</code>.</>} />}
     {page === "about" && phase !== "running" && <AboutPage />}
-    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} onClear={clearAllRuns} />}
-    {!zen && phase !== "running" && page !== "profile" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
-  </div>;
+    {page === "profile" && phase !== "running" && <AccountPage rules={settings.rules} signedIn={auth.isSignedIn} name={auth.displayName} stats={stats} runs={runs} legacyRuns={legacyRuns} decimals={settings.timerDecimals} />}
+    {!zen && phase !== "running" && <footer class="footer"><a href="https://en.wikipedia.org" target="_blank" rel="noreferrer">articles from Wikipedia</a><span>inspired by <a href="https://monkeytype.com" target="_blank" rel="noreferrer">MonkeyType</a></span><Link to={{ page: "settings" }}>{activeThemeName} theme</Link></footer>}
+  </div></BoardBadgeContext.Provider>;
 }
 
 function runBar(settings: Settings, pair: { from: string; to: string }, steps: Step[], desc: { from: string; to: string }, elapsed: number, sections: { id: string; text: string; level: number }[], contentsOpen: boolean, setContentsOpen: (open: boolean) => void, quit: (outcome: Outcome) => void) {
   return <header class={`run-bar ${settings.hudPosition === "bottom" ? "run-bar-bottom" : ""}`}>
     <div class="run-info">{settings.target && <span class="run-target">to <strong>{pair.to}</strong></span>}{settings.target && settings.targetHint && desc.to && <span class="target-hint">{desc.to}</span>}</div>
-    {settings.trail && <ol class="run-trail" aria-label="Route">{steps.map((step, index) => <li class={index === steps.length - 1 ? "trail-current" : ""}>{index > 0 && <span aria-hidden="true">→</span>}{step.title}</li>)}</ol>}
+    {settings.trail && <ol class="run-trail" aria-label="Route">{steps.map((step, index) => <li class={index === steps.length - 1 ? "trail-current" : ""}>{index > 0 && <ArrowRightIcon class="trail-arrow" />}{step.title}</li>)}</ol>}
     {settings.clickCount && <span class="run-count">{steps.length - 1}<span> {steps.length === 2 ? "click" : "clicks"}</span></span>}
     {settings.timer && <span class="run-clock" role="timer">{formatTime(elapsed, settings.timerDecimals)}</span>}
     {settings.contents && sections.length > 0 && <button class="contents-toggle" aria-expanded={contentsOpen} onClick={() => setContentsOpen(!contentsOpen)}>contents</button>}
-    <button class="run-quit" onClick={() => quit("quit")} aria-label="Quit run">quit</button>
+    <button class="run-quit" onClick={() => quit("quit")} aria-label="quit run">quit</button>
   </header>;
 }

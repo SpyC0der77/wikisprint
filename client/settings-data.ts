@@ -64,7 +64,7 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
     choice("descriptions", "article descriptions", "Show one-line descriptions below articles on the main page.", [[true, "show"], [false, "hide"]]),
   ] },
   { name: "game", settings: [
-    choice("rules", "mode", "Normal blocks find in page: the shortcuts are off, and the article hides whenever the page loses focus, so the browser's find bar has nothing to search. Casual lets you use find. Link list swaps the article for a list of every link on the page, with find blocked. Each mode has its own leaderboards.", [["classic", "casual"], ["nofind", "normal"], ["links", "link list"]]),
+    choice("rules", "find mode", "Normal blocks find in page: the shortcuts are off, and the article hides whenever the page loses focus, so the browser's find bar has nothing to search. Casual lets you use find. Link list swaps the article for a list of every link on the page, with find blocked. Each find mode has its own leaderboards.", [["classic", "casual"], ["nofind", "normal"], ["links", "link list"]]),
     choice("defaultMode", "default mode", "The mode the play page opens in. Zen deals you a pair and moves on when you finish; switch to zen on the play page for a session.", [["sprint", "sprint"], ["zen", "zen"]]),
     choice("back", "going back", "Let the browser's back button return to the previous article. It costs a click.", [[true, "allowed"], [false, "blocked"]]),
     choice("timeLimit", "time limit", "Fail the run when the clock reaches this.", [[0, "off"], [60, "1m"], [120, "2m"], [180, "3m"], [300, "5m"], [600, "10m"]]),
@@ -115,7 +115,7 @@ export const SETTING_GROUPS: { name: string; settings: SettingDef[] }[] = [
     toggle("finishSound", "finish sound", "Play when you reach the target."),
     { ...range("volume", "volume", 5, 100, 5, "%"), when: (s) => s.clickSound !== "off" || s.finishSound },
   ] },
-  { name: "results", settings: [toggle("optimalRoute", "six degrees of wikipedia", "On results and in your run history, compare your route with the shortest one, see shortcuts you missed, and click any line to see its link. The lookup only runs when you ask for it.")] },
+    { name: "results", settings: [toggle("optimalRoute", "Six Degrees of Wikipedia", "On results and in your run history, compare your route with the shortest one, see shortcuts you missed, and click any line to see its link. The lookup only runs when you ask for it.")] },
 ];
 
 const ARTICLE_STYLE_VERSION = 4;

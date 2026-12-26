@@ -1,4 +1,5 @@
-import { createClient } from "lakebed/client";
-import type app from "../server/index";
+import { ConvexReactClient } from "convex/react";
+export { useQuery, useMutation, useAction } from "convex/react";
+export { api } from "../convex/_generated/api";
 
-export const client = createClient<typeof app>();
+export const convex = new ConvexReactClient(import.meta.env.PUBLIC_CONVEX_URL);

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 import { RACE_MAX_PLAYERS } from "../shared/daily";
+import { NotFoundPage, PageHead, pairTitle } from "./ui";
 
-export type Racer = { name: string; clicks: number; current: string; status: string; finishMs: number | null; host: boolean; me: boolean };
-export type RaceView = { code: string; from: string; to: string; rules: string; startsAt: number | null; isHost: boolean; joined: boolean; racers: Racer[] };
+import type { Racer, RaceView } from "../shared/race";
+export type { Racer, RaceView } from "../shared/race";
 
 const MODE_LABEL: Record<string, string> = { classic: "casual", nofind: "normal", links: "link list" };
 const STATUS_ORDER: Record<string, number> = { finished: 0, racing: 1, unverified: 2, quit: 3 };
@@ -44,42 +45,47 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
 }) {
   const counting = !!race?.startsAt;
   const now = useServerNow(offset, counting && Date.now() + offset < (race?.startsAt ?? 0) + 1000);
-  if (race === undefined) return <main class="content-page dash race-page" />;
-  if (race === null) return <main class="content-page dash race-page">
-    <h1>race not found</h1>
-    <p class="leaderboard-empty">This race link doesn't exist anymore. Races are cleared after a day.</p>
+  if (race === undefined) return <main class="content-page dash race-page">
+    <PageHead crumbs={[["play", { page: "play" }], ["race", { page: "race" }]]} title="race" meta="Loading race…" />
   </main>;
+  if (race === null) return <NotFoundPage crumbs={[["play", { page: "play" }], ["race", { page: "race" }]]} title="race not found"
+    meta="This race link doesn't exist anymore. Races are cleared after a day." />;
   const started = race.startsAt !== null && now >= race.startsAt;
   const counting_down = race.startsAt !== null && now < race.startsAt;
   const done = started && race.racers.every((racer) => racer.status !== "racing");
   const watching = started && !race.joined;
   return <main class="content-page dash race-page">
-    <header class="page-head">
-      <h1>{race.from} <span class="title-arrow" aria-hidden="true">→</span><span class="sr-only"> to </span> <em>{race.to}</em></h1>
-      <p class="page-meta">race · {MODE_LABEL[race.rules] ?? race.rules} · code {race.code} · {race.racers.length}/{RACE_MAX_PLAYERS} players{watching && <span class="chip">spectating · read-only</span>}</p>
-    </header>
+    <PageHead crumbs={[["play", { page: "play" }], ["race", { page: "race" }]]} title={pairTitle(race.from, race.to)}
+      meta={<>
+        <span>race</span><span>·</span><span>{MODE_LABEL[race.rules] ?? race.rules}</span><span>·</span><span>code {race.code}</span><span>·</span><span>{race.racers.length}/{RACE_MAX_PLAYERS} players</span>
+        {watching && <span class="chip">spectating · read-only</span>}
+      </>}
+      actions={<>
+        {!race.joined && race.startsAt === null && <button class="button primary" disabled={busy} onClick={onJoin}>join race</button>}
+        {race.joined && race.isHost && race.startsAt === null && <button class="button primary" disabled={busy} onClick={onStart}>start race</button>}
+        {race.joined && !race.isHost && race.startsAt === null && <span class="race-wait">Waiting for the host to start…</span>}
+        <button class="plain-button" onClick={onCopyLink}>copy {started ? "race link" : "invite link"}</button>
+        {race.joined && !started && <button class="plain-button" disabled={busy} onClick={onLeave}>{race.isHost ? "cancel race" : "leave"}</button>}
+        {done && race.joined && onPlayAgain && <button class="button primary" disabled={busy} onClick={onPlayAgain}>new race, same pair</button>}
+      </>} />
     {error && <p class="race-error" role="alert">{error}</p>}
-    {race.startsAt === null && <section class="section">
+    {!started && <section class="section">
       <div class="section-head"><h2>lobby</h2></div>
       <div class="panel">
         <ul class="race-lobby">{race.racers.map((racer) => <li class={racer.me ? "race-me" : ""}>
           <span>{racer.name}{racer.me ? " (you)" : ""}</span>{racer.host && <span class="chip">host</span>}
         </li>)}</ul>
-        <div class="race-actions">
-          {!race.joined && <button class="button primary" disabled={busy} onClick={onJoin}>join race</button>}
-          {race.joined && race.isHost && <button class="button primary" disabled={busy} onClick={onStart}>start race</button>}
-          {race.joined && !race.isHost && <span class="race-wait">waiting for the host to start…</span>}
-          <button class="plain-button" onClick={onCopyLink}>copy invite link</button>
-          {race.joined && <button class="plain-button" disabled={busy} onClick={onLeave}>{race.isHost ? "cancel race" : "leave"}</button>}
-        </div>
       </div>
     </section>}
-    {counting_down && <div class="race-countdown" role="timer" aria-live="polite">
-      <span class="race-count">{Math.max(1, Math.ceil((race.startsAt! - now) / 1000))}</span>
-      <span class="race-ready">{race.joined ? "get ready" : "starting"}</span>
-    </div>}
+    {counting_down && <section class="section">
+      <div class="section-head"><h2>countdown</h2></div>
+      <div class="panel race-countdown" role="timer" aria-live="polite">
+        <span class="race-count">{Math.max(1, Math.ceil((race.startsAt! - now) / 1000))}</span>
+        <span class="race-ready">{race.joined ? "get ready" : "starting"}</span>
+      </div>
+    </section>}
     {started && <section class="section">
-      <div class="section-head"><h2>standings</h2>{!race.joined && <span class="section-aside" role="status">This race already started. You're watching live — spectating is read-only.</span>}</div>
+      <div class="section-head"><h2>standings</h2></div>
       <div class="panel">
         <ol class="race-standings">{raceStandings(race.racers).map((racer, i) => <li class={racer.me ? "race-me" : ""}>
           <span class="race-rank">{racer.status === "finished" ? i + 1 : "–"}</span>
@@ -87,10 +93,6 @@ export function RacePage({ race, offset, decimals, busy, error, onJoin, onLeave,
           <span class="race-status">{statusCell(racer, decimals)}</span>
           <span class="race-clicks">{plural(racer.clicks, "click")}</span>
         </li>)}</ol>
-        <div class="race-actions">
-          {done && race.joined && onPlayAgain && <button class="button primary" disabled={busy} onClick={onPlayAgain}>new race, same pair</button>}
-          <button class="plain-button" onClick={onCopyLink}>copy race link</button>
-        </div>
       </div>
     </section>}
   </main>;
